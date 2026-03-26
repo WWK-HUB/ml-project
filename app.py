@@ -17,40 +17,161 @@ def hello():
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Hello ML Project</title>
+    <title>学习表现预测系统</title>
     <style>
-      :root { color-scheme: light; }
-      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, "Microsoft YaHei", sans-serif; margin: 40px; }
-      .wrap { max-width: 560px; }
-      h1 { font-size: 22px; margin: 0 0 16px; }
-      .row { display: flex; gap: 10px; align-items: center; }
-      input { flex: 1; padding: 10px 12px; font-size: 16px; }
-      button { padding: 10px 14px; font-size: 16px; cursor: pointer; }
-      .hint { color: #555; font-size: 13px; margin-top: 8px; }
-      .out { margin-top: 16px; padding: 12px; background: #f6f7f9; border: 1px solid #e6e8ee; }
-      .err { color: #b00020; white-space: pre-wrap; }
-      code { background: #f1f1f1; padding: 2px 6px; border-radius: 6px; }
+      :root {
+        --bg1: #e8f2ff;
+        --bg2: #f5f9ff;
+        --primary: #2f6bff;
+        --primary2: #1e4ed8;
+        --text: #0f172a;
+        --muted: #64748b;
+        --card: #ffffff;
+        --border: rgba(15, 23, 42, 0.12);
+      }
+
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, "Microsoft YaHei", sans-serif;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        color: var(--text);
+        background:
+          radial-gradient(1200px 600px at 10% 10%, var(--bg1), transparent),
+          radial-gradient(1000px 500px at 90% 20%, #d9eaff, transparent),
+          linear-gradient(180deg, var(--bg2), #ffffff);
+      }
+
+      .card {
+        width: 100%;
+        max-width: 720px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        box-shadow: 0 10px 30px rgba(16, 24, 40, 0.08);
+        padding: 24px;
+      }
+
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+
+      .sub {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+
+      .stack {
+        display: grid;
+        gap: 12px;
+      }
+
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+
+      input {
+        width: 100%;
+        padding: 12px 12px;
+        font-size: 15px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: #fff;
+        outline: none;
+        transition: box-shadow 0.15s ease, border-color 0.15s ease;
+      }
+
+      input:focus {
+        border-color: rgba(47, 107, 255, 0.7);
+        box-shadow: 0 0 0 4px rgba(47, 107, 255, 0.15);
+      }
+
+      button {
+        padding: 12px 16px;
+        font-size: 15px;
+        font-weight: 600;
+        border: 0;
+        border-radius: 12px;
+        cursor: pointer;
+        color: #fff;
+        background: linear-gradient(135deg, var(--primary), var(--primary2));
+        box-shadow: 0 10px 20px rgba(47, 107, 255, 0.25);
+        transition: transform 0.05s ease, filter 0.15s ease;
+        white-space: nowrap;
+      }
+
+      button:hover {
+        filter: brightness(1.05);
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      .hint {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 12px;
+        line-height: 1.5;
+      }
+
+      .out {
+        margin-top: 18px;
+        padding: 16px;
+        background: linear-gradient(180deg, #f8fbff, #ffffff);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+      }
+
+      .label {
+        font-weight: 700;
+      }
+
+      .err {
+        color: #b00020;
+        white-space: pre-wrap;
+        margin-top: 10px;
+      }
+
+      code {
+        background: #f1f5ff;
+        padding: 2px 6px;
+        border-radius: 8px;
+        border: 1px solid rgba(47, 107, 255, 0.14);
+      }
     </style>
   </head>
   <body>
-    <div class="wrap">
-      <h1>Hello ML Project</h1>
+    <div class="card">
+      <h1>学习表现预测系统</h1>
+      <p class="sub">输入学习时间、正确率和学习天数，点击预测得到 score 与学习建议。</p>
 
-      <div class="row">
-        <input id="hours" type="number" step="0.1" min="0" placeholder="学习时间 hours（例如 3.5）" />
+      <div class="stack">
+        <div class="row">
+          <input id="hours" type="number" step="0.1" min="0" placeholder="学习时间 hours（例如 3.5）" />
+        </div>
+        <div class="row">
+          <input id="accuracy" type="number" step="0.01" min="0" max="1" placeholder="正确率 accuracy（0~1，例如 0.82）" />
+        </div>
+        <div class="row">
+          <input id="days" type="number" step="1" min="0" placeholder="学习天数 days（例如 30）" />
+          <button id="btn">预测</button>
+        </div>
       </div>
-      <div class="row" style="margin-top: 8px;">
-        <input id="accuracy" type="number" step="0.01" min="0" max="1" placeholder="正确率 accuracy（0~1，例如 0.82）" />
-      </div>
-      <div class="row" style="margin-top: 8px;">
-        <input id="days" type="number" step="1" min="0" placeholder="学习天数 days（例如 30）" />
-        <button id="btn">预测</button>
-      </div>
+
       <div class="hint">接口：<code>/predict?hours=3.5&accuracy=0.82&days=30</code></div>
 
       <div class="out">
-        <div><strong>预测结果 score：</strong><span id="score">—</span></div>
-        <div style="margin-top: 10px;"><strong>学习建议：</strong><span id="advice">—</span></div>
+        <div><span class="label">预测分数 score：</span><span id="score">—</span></div>
+        <div style="margin-top: 10px;"><span class="label">学习建议：</span><span id="advice">—</span></div>
         <div class="err" id="err"></div>
       </div>
     </div>
