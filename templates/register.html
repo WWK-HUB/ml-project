@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}用户注册{% endblock %}
+
+{% block content %}
+  <div class="auth-page">
+    <div class="surface-card auth-card">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Account</div>
+          <h2>创建账号</h2>
+        </div>
+        <span class="mini-tag">SQLite 用户表</span>
+      </div>
+
+      <p class="sub">注册后可以登录系统并使用错题本相关功能。</p>
+
+      {% if error %}
+        <div class="error">{{ error }}</div>
+      {% endif %}
+
+      <form method="post">
+        <div class="field">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" value="{{ username }}" placeholder="请输入用户名" />
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" placeholder="请输入密码" />
+        </div>
+        <button type="submit" class="auth-submit">注册</button>
+      </form>
+
+      <div class="footer-links">
+        <a href="{{ url_for('auth.login') }}">已有账号？去登录</a>
+        <a href="{{ url_for('main.hello') }}">返回首页</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}

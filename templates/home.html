@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}学习系统首页{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <div class="hero-copy">
+      <span class="hero-badge">Learning Dashboard</span>
+      <h1>学习系统首页</h1>
+      <p class="sub hero-sub">
+        在这里集中查看错题、管理复习节奏，并根据遗忘概率安排今天最值得优先复习的内容。
+      </p>
+    </div>
+
+    <div class="hero-panel">
+      <div class="panel-kicker">今日学习概览</div>
+      <div class="hero-stats">
+        <div class="stat-card">
+          <span class="stat-label">核心模块</span>
+          <strong>错题本</strong>
+          <span class="stat-note">记录错题与复习情况</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">推荐机制</span>
+          <strong>复习推荐</strong>
+          <span class="stat-note">按遗忘概率排序</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">学习目标</span>
+          <strong>持续复盘</strong>
+          <span class="stat-note">让复习更有节奏感</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="top-actions top-actions-home">
+    <a href="{{ url_for('main.hello') }}" class="btn-link">首页</a>
+    <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">进入错题本</a>
+  </div>
+
+  <section class="home-grid">
+    <div class="surface-card">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Study</div>
+          <h2>学习管理</h2>
+        </div>
+        <span class="mini-tag">专注复盘</span>
+      </div>
+
+      <p class="sub" style="margin-bottom: 14px;">
+        错题本用于记录题目标题、详细内容、错误次数和复习情况。通过持续标记“已复习”，系统会动态调整遗忘概率。
+      </p>
+
+      <div class="tips-card" style="margin-top: 0;">
+        <div class="tips-title">使用建议</div>
+        <p>先记录最近做错的题，再每天查看推荐列表，优先复习遗忘概率更高的内容。</p>
+      </div>
+    </div>
+
+    <div class="surface-card surface-card-accent">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Today</div>
+          <h2>今日推荐复习</h2>
+        </div>
+        <span class="mini-tag">Top 5</span>
+      </div>
+
+      {% if recommendations %}
+        <ul class="list">
+          {% for item in recommendations %}
+            <li class="list-item">
+              <div class="list-main">
+                <div>
+                  <a
+                    href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}"
+                    class="mistake-title-link"
+                  >
+                    {{ item.title }}
+                  </a>
+                </div>
+                <div class="list-meta">
+                  所属错题本：{{ item.notebook_name }}
+                  · <span class="badge">遗忘概率：{{ (item.forgetting_rate * 100)|round(1) }}%</span>
+                </div>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="sub" style="margin-bottom: 0;">暂无需要复习的内容</p>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

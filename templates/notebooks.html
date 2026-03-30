@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}错题本列表{% endblock %}
+
+{% block content %}
+  <h1>错题本</h1>
+  <p class="sub">为不同学科建立错题本，集中管理易错知识点。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.new_notebook') }}" class="btn-link">新建错题本</a>
+    <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
+  </div>
+
+  {% if notebooks %}
+    <ul class="list">
+      {% for notebook in notebooks %}
+        <li class="list-item">
+          <div class="list-main">
+            <div><strong>{{ notebook.name }}</strong></div>
+            <div class="list-meta">ID: {{ notebook.id }}</div>
+          </div>
+          <div class="list-actions">
+            <a href="{{ url_for('mistake.mistake_list', notebook_id=notebook.id) }}" class="btn-link btn-secondary">查看错题</a>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="sub">目前还没有错题本，可以先创建一个，比如“数学基础”或“Python 语法”。</p>
+  {% endif %}
+{% endblock %}

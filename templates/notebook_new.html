@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}新建错题本{% endblock %}
+
+{% block content %}
+  <h1>新建错题本</h1>
+  <p class="sub">例如：数学、英语单词、数据结构、Python 语法。</p>
+
+  {% if error %}
+    <div class="error">{{ error }}</div>
+  {% endif %}
+
+  <form method="post">
+    <div class="field">
+      <label for="name">错题本名称</label>
+      <input id="name" type="text" name="name" placeholder="请输入错题本名称" />
+    </div>
+    <button type="submit">创建错题本</button>
+  </form>
+
+  <div class="footer-links">
+    <a href="{{ url_for('mistake.notebook_list') }}">返回错题本列表</a>
+    <a href="{{ url_for('main.hello') }}">返回首页</a>
+  </div>
+{% endblock %}

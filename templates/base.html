@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}学习系统{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    {% block head_extra %}{% endblock %}
+  </head>
+  <body>
+    <div class="card">
+      <div class="app-shell">
+        <div class="app-topbar">
+          <a href="{{ url_for('main.hello') }}" class="brand-link">学习系统</a>
+          <div class="auth-links">
+            {% if current_username %}
+              <span class="auth-user">当前用户：{{ current_username }}</span>
+              <a href="{{ url_for('auth.logout') }}" class="btn-link btn-secondary btn-small">退出登录</a>
+            {% else %}
+              <a href="{{ url_for('auth.login') }}" class="btn-link btn-secondary btn-small">登录</a>
+              <a href="{{ url_for('auth.register') }}" class="btn-link btn-small">注册</a>
+            {% endif %}
+          </div>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="flash-stack">
+              {% for category, message in messages %}
+                <div class="flash-message flash-{{ category }}">{{ message }}</div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+      </div>
+    </div>
+    {% block scripts %}{% endblock %}
+  </body>
+</html>

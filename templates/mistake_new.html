@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}添加错题{% endblock %}
+
+{% block content %}
+  <h1>添加错题</h1>
+  <p class="sub">建议记录标题、详细内容和辅助图片，方便后续快速定位与复盘。</p>
+
+  {% if error %}
+    <div class="error">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data">
+    <div class="field">
+      <label for="title">错题标题</label>
+      <input
+        id="title"
+        name="title"
+        type="text"
+        value="{{ title }}"
+        placeholder="例如：二次函数最值题"
+      />
+    </div>
+
+    <div class="field">
+      <label for="content">详细内容</label>
+      <textarea
+        id="content"
+        name="content"
+        rows="6"
+        placeholder="例如：题目描述、自己的思路、错误原因、正确解法、复盘结论等"
+      >{{ content }}</textarea>
+    </div>
+
+    <div class="field">
+      <label for="image">图片（可选）</label>
+      <input id="image" name="image" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+    </div>
+
+    <button type="submit">保存错题</button>
+  </form>
+
+  <div class="footer-links">
+    <a href="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}">返回错题列表</a>
+    <a href="{{ url_for('mistake.notebook_list') }}">返回错题本列表</a>
+    <a href="{{ url_for('main.hello') }}">返回首页</a>
+  </div>
+{% endblock %}

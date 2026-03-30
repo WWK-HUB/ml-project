@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}用户登录{% endblock %}
+
+{% block content %}
+  <div class="auth-page">
+    <div class="surface-card auth-card">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Account</div>
+          <h2>登录系统</h2>
+        </div>
+        <span class="mini-tag">Session 登录</span>
+      </div>
+
+      <p class="sub">登录后即可访问错题本、添加错题和管理学习记录。</p>
+
+      {% if error %}
+        <div class="error">{{ error }}</div>
+      {% endif %}
+
+      <form method="post">
+        <input type="hidden" name="next" value="{{ next_url }}" />
+        <div class="field">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" value="{{ username }}" placeholder="请输入用户名" />
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" placeholder="请输入密码" />
+        </div>
+        <button type="submit" class="auth-submit">登录</button>
+      </form>
+
+      <div class="footer-links">
+        <a href="{{ url_for('auth.register') }}">还没有账号？去注册</a>
+        <a href="{{ url_for('main.hello') }}">返回首页</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}
