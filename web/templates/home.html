@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+
+{% block title %}智能复习系统首页{% endblock %}
+
+{% block content %}
+  <section class="home-header">
+    <div>
+      <span class="hero-badge">Smart Review</span>
+      <h1>智能复习系统首页</h1>
+    </div>
+
+    <div class="top-actions top-actions-home">
+      <a href="{{ url_for('main.hello') }}" class="btn-link">首页</a>
+      <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">进入错题本</a>
+    </div>
+  </section>
+
+  <section class="surface-card surface-card-accent">
+    <div class="section-head">
+      <div>
+        <div class="section-kicker">Today</div>
+        <h2>今日推荐复习</h2>
+      </div>
+      <span class="mini-tag">Top 5</span>
+    </div>
+
+    {% if recommendations %}
+      <ul class="list">
+        {% for item in recommendations %}
+          <li class="list-item">
+            <div class="list-main list-main-wide">
+              <div class="list-title-row">
+                <a
+                  href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}"
+                  class="mistake-title-link"
+                >
+                  {{ item.title }}
+                </a>
+                <a
+                  href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}"
+                  class="btn-link btn-small btn-secondary"
+                >
+                  去复习
+                </a>
+              </div>
+
+              <div class="list-meta">
+                所属错题本：{{ item.notebook_name }}
+                · <span class="badge">{{ item.priority_label }}</span>
+              </div>
+
+              <div class="score-grid score-grid-compact">
+                <div class="score-card">
+                  <span class="score-label">遗忘概率</span>
+                  <strong>{{ (item.forgetting_probability * 100)|round(1) }}%</strong>
+                </div>
+                <div class="score-card">
+                  <span class="score-label">掌握度</span>
+                  <strong>{{ item.mastery_score }}</strong>
+                  <span class="score-note">{{ item.mastery_label }}</span>
+                </div>
+                <div class="score-card">
+                  <span class="score-label">复习优先级</span>
+                  <strong>{{ item.priority_score }}</strong>
+                  <span class="score-note">{{ item.priority_label }}</span>
+                </div>
+              </div>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="sub" style="margin-bottom: 0;">暂无需要复习的内容</p>
+    {% endif %}
+  </section>
+
+  <section class="home-actions-grid">
+    <div class="surface-card">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Notebook</div>
+          <h2>错题本</h2>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link">查看错题本</a>
+      </div>
+    </div>
+  </section>
+{% endblock %}

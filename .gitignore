@@ -1,0 +1,42 @@
+# Python
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db-journal
+.pytest_cache/
+.mypy_cache/
+
+# Flask / local env
+.env
+.env.*
+instance/
+
+# SQLite runtime backups
+*.sqlite-journal
+*.db-journal
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+android-app/.idea/
+android-app/captures/
+android-app/*.iml
+
+# Gradle generated
+.gradle/
+build/
+
+# Logs
+*.log

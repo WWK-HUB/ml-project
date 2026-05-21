@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{% block title %}错题详情{% endblock %}
+
+{% block content %}
+  <h1>错题详情</h1>
+  <p class="sub">查看完整错题内容、图片、复习信息和历史记录。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.mistake_list', notebook_id=mistake.notebook_id) }}" class="btn-link btn-secondary">返回错题列表</a>
+    <a href="{{ url_for('mistake.new_mistake', notebook_id=mistake.notebook_id) }}" class="btn-link">继续添加错题</a>
+  </div>
+
+  <div class="surface-card">
+    <div class="section-head">
+      <div>
+        <div class="section-kicker">Mistake</div>
+        <h2>{{ mistake.title }}</h2>
+      </div>
+      <span class="mini-tag">ID {{ mistake.id }}</span>
+    </div>
+
+    <div class="list-meta" style="margin-top: 0;">
+      创建时间：{{ mistake.created_at }}
+      · 错误次数：{{ mistake.error_count }}
+      · 复习次数：{{ mistake.review_count }}
+      · 最后复习时间：{{ mistake.last_review_time or '尚未复习' }}
+    </div>
+
+    <div class="score-grid">
+      <div class="score-card">
+        <span class="score-label">遗忘概率</span>
+        <strong>{{ forgetting_probability }}%</strong>
+      </div>
+      <div class="score-card">
+        <span class="score-label">掌握度</span>
+        <strong>{{ mastery_score }}</strong>
+        <span class="score-note">{{ mastery_label }}</span>
+      </div>
+      <div class="score-card">
+        <span class="score-label">复习优先级</span>
+        <strong>{{ priority_score }}</strong>
+        <span class="score-note">{{ priority_label }}</span>
+      </div>
+    </div>
+
+    <div class="feedback-actions feedback-actions-detail">
+      <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
+        <input type="hidden" name="feedback" value="correct" />
+        <input type="hidden" name="next" value="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" />
+        <button type="submit">这次做对了</button>
+      </form>
+
+      <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
+        <input type="hidden" name="feedback" value="wrong" />
+        <input type="hidden" name="next" value="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" />
+        <button type="submit" class="btn-secondary">这次又做错了</button>
+      </form>
+    </div>
+
+    {% if mistake.image_path %}
+      <div class="mistake-image-block">
+        <div class="result-advice-title">错题图片</div>
+        <button type="button" class="mistake-image-trigger" id="open-image-modal" aria-label="查看大图">
+          <img
+            src="{{ url_for('static', filename=mistake.image_path) }}"
+            alt="{{ mistake.title }}"
+            class="mistake-image"
+          />
+        </button>
+        <div class="hint" style="margin-top: 8px;">点击图片可放大查看</div>
+      </div>
+
+      <div class="image-modal" id="image-modal" hidden>
+        <div class="image-modal-backdrop" data-close-image-modal></div>
+        <div class="image-modal-dialog" role="dialog" aria-modal="true" aria-label="错题大图预览">
+          <button type="button" class="image-modal-close" id="close-image-modal" aria-label="关闭">×</button>
+          <img
+            src="{{ url_for('static', filename=mistake.image_path) }}"
+            alt="{{ mistake.title }}"
+            class="image-modal-image"
+          />
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="mistake-detail-body">
+      {{ mistake.content }}
+    </div>
+  </div>
+
+  <div class="surface-card">
+    <div class="section-head">
+      <div>
+        <div class="section-kicker">History</div>
+        <h2>复习历史</h2>
+      </div>
+    </div>
+
+    {% if review_histories %}
+      <ul class="history-list">
+        {% for history in review_histories %}
+          <li class="history-item">
+            <span>{{ history.review_time }}</span>
+            <span class="badge">{{ '做对' if history.result == 'correct' else '做错' }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="sub" style="margin-bottom: 0;">当前还没有复习历史记录。</p>
+    {% endif %}
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  {% if mistake.image_path %}
+    <script>
+      (function () {
+        const modal = document.getElementById("image-modal");
+        const openButton = document.getElementById("open-image-modal");
+        const closeButton = document.getElementById("close-image-modal");
+        const backdrop = modal?.querySelector("[data-close-image-modal]");
+
+        if (!modal || !openButton || !closeButton || !backdrop) {
+          return;
+        }
+
+        function openModal() {
+          modal.hidden = false;
+          document.body.classList.add("modal-open");
+        }
+
+        function closeModal() {
+          modal.hidden = true;
+          document.body.classList.remove("modal-open");
+        }
+
+        openButton.addEventListener("click", openModal);
+        closeButton.addEventListener("click", closeModal);
+        backdrop.addEventListener("click", closeModal);
+
+        document.addEventListener("keydown", function (event) {
+          if (event.key === "Escape" && !modal.hidden) {
+            closeModal();
+          }
+        });
+      })();
+    </script>
+  {% endif %}
+{% endblock %}

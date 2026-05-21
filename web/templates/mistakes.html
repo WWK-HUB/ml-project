@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}错题列表{% endblock %}
+
+{% block content %}
+  <h1>错题列表</h1>
+  <p class="sub">查看当前错题本中的题目，并记录每次复习后的反馈结果。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.new_mistake', notebook_id=notebook_id) }}" class="btn-link">添加错题</a>
+    <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">返回错题本列表</a>
+    <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
+  </div>
+
+  {% if mistakes %}
+    <ul class="list">
+      {% for mistake in mistakes %}
+        <li class="list-item">
+          <div class="list-main list-main-wide">
+            <div class="list-title-row">
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="mistake-title-link">
+                {{ mistake.title }}
+              </a>
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">
+                查看详情
+              </a>
+            </div>
+
+            <div class="list-meta">
+              创建时间：{{ mistake.created_at }}
+              · 错误次数：{{ mistake.error_count }}
+              · 复习次数：{{ mistake.review_count }}
+              · 最后复习时间：{{ mistake.last_review_time or '尚未复习' }}
+            </div>
+
+            <div class="score-grid">
+              <div class="score-card">
+                <span class="score-label">遗忘概率</span>
+                <strong>{{ mistake.forgetting_probability }}%</strong>
+              </div>
+              <div class="score-card">
+                <span class="score-label">掌握度</span>
+                <strong>{{ mistake.mastery_score }}</strong>
+                <span class="score-note">{{ mistake.mastery_label }}</span>
+              </div>
+              <div class="score-card">
+                <span class="score-label">复习优先级</span>
+                <strong>{{ mistake.priority_score }}</strong>
+                <span class="score-note">{{ mistake.priority_label }}</span>
+              </div>
+            </div>
+
+            <div class="feedback-actions">
+              <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
+                <input type="hidden" name="feedback" value="correct" />
+                <input type="hidden" name="next" value="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" />
+                <button type="submit" class="btn-small">这次做对了</button>
+              </form>
+
+              <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
+                <input type="hidden" name="feedback" value="wrong" />
+                <input type="hidden" name="next" value="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" />
+                <button type="submit" class="btn-small btn-secondary">这次又做错了</button>
+              </form>
+            </div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="sub">这个错题本里还没有内容，可以先添加最近做错的题目。</p>
+  {% endif %}
+{% endblock %}
