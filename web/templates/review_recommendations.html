@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}今日推荐复习{% endblock %}
+
+{% block content %}
+  <h1>今日推荐复习</h1>
+  <p class="sub">根据遗忘概率、掌握度和错误次数推荐今天优先复习的错题。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
+    <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">查看错题本</a>
+  </div>
+
+  {% if recommendations %}
+    <ul class="list">
+      {% for item in recommendations %}
+        <li class="list-item">
+          <div class="list-main list-main-wide">
+            <div class="list-title-row">
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}" class="mistake-title-link">
+                {{ item.title }}
+              </a>
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}" class="btn-link btn-small btn-secondary">
+                去复习
+              </a>
+            </div>
+
+            <div class="recommend-content">{{ item.content[:140] }}{% if item.content|length > 140 %}...{% endif %}</div>
+
+            <div class="list-meta">
+              所属错题本：{{ item.notebook_name }}
+              · 错误次数：{{ item.error_count }}
+              · 复习次数：{{ item.review_count }}
+              · 最后复习时间：{{ item.last_review_time or '尚未复习' }}
+            </div>
+
+            <div class="score-grid score-grid-compact">
+              <div class="score-card">
+                <span class="score-label">遗忘概率</span>
+                <strong>{{ (item.forgetting_probability * 100)|round(1) }}%</strong>
+              </div>
+              <div class="score-card">
+                <span class="score-label">掌握度</span>
+                <strong>{{ item.mastery_score }}</strong>
+                <span class="score-note">{{ item.mastery_label }}</span>
+              </div>
+              <div class="score-card">
+                <span class="score-label">复习优先级</span>
+                <strong>{{ item.priority_score }}</strong>
+                <span class="score-note">{{ item.priority_label }}</span>
+              </div>
+            </div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="sub">今天暂无推荐复习错题</p>
+  {% endif %}
+{% endblock %}

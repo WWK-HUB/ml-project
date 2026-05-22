@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,6 +53,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,20 +64,59 @@ import java.util.concurrent.Executors;
 public class MainActivity extends ComponentActivity {
     private static final String API_BASE_URL = "https://ml-project-v54g.onrender.com";
     private static final int REQUEST_PICK_IMAGE = 1001;
-    private static final int BLUE = Color.rgb(47, 107, 255);
+    private static final int GREEN_PRIMARY = Color.rgb(22, 163, 74);
+    private static final int GREEN_DARK = Color.rgb(21, 128, 61);
+    private static final int GREEN_SOFT = Color.rgb(220, 252, 231);
+    private static final int GREEN_BORDER = Color.rgb(187, 247, 208);
+    private static final int GREEN_MUTED = Color.rgb(240, 253, 244);
+    private static final int BLUE = GREEN_PRIMARY;
     private static final int TEXT_PRIMARY = Color.rgb(31, 41, 55);
     private static final int TEXT_SECONDARY = Color.rgb(107, 114, 128);
-    private static final int SURFACE = Color.rgb(248, 250, 252);
+    private static final int SURFACE = Color.rgb(247, 252, 248);
+    private static final int CARD_BACKGROUND = Color.WHITE;
+    private static final int BORDER = Color.rgb(209, 250, 229);
+    private static final int DANGER = Color.rgb(220, 38, 38);
+    private static final int WARNING = Color.rgb(234, 88, 12);
+    private static final int ERROR = Color.rgb(185, 28, 28);
+    private static final String[] MISTAKE_SORT_LABELS = {
+            "最新创建",
+            "最早创建",
+            "遗忘概率最高",
+            "错误次数最多",
+            "复习次数最少"
+    };
+    private static final String[] MISTAKE_SORT_VALUES = {
+            "newest",
+            "oldest",
+            "forgetting_desc",
+            "mistake_desc",
+            "review_asc"
+    };
+    private static final String[] FORGETTING_FILTER_LABELS = {
+            "全部遗忘概率",
+            "遗忘概率 ≥ 50%",
+            "遗忘概率 ≥ 70%",
+            "遗忘概率 ≥ 90%"
+    };
+    private static final String[] FORGETTING_FILTER_VALUES = {
+            "",
+            "0.5",
+            "0.7",
+            "0.9"
+    };
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private ApiClient apiClient;
+    private boolean showingHome;
+    private boolean showingNotebookList;
     private boolean showingMistakeList;
     private boolean showingMistakeDetail;
     private boolean showingAddMistake;
     private boolean showingEditMistake;
     private boolean showingReviewRecommendations;
     private boolean showingReminderSettings;
+    private boolean showingStatsOverview;
     private boolean showingRegister;
     private boolean returnToReviewRecommendations;
     private boolean pendingOpenReviewRecommendations;
@@ -194,15 +235,23 @@ public class MainActivity extends ComponentActivity {
             return;
         }
         if (showingReviewRecommendations) {
-            showNotebookListPage();
+            showHomePage();
             return;
         }
         if (showingReminderSettings) {
-            showNotebookListPage();
+            showHomePage();
+            return;
+        }
+        if (showingStatsOverview) {
+            showHomePage();
             return;
         }
         if (showingRegister) {
             showLoginPage();
+            return;
+        }
+        if (showingNotebookList) {
+            showHomePage();
             return;
         }
         super.onBackPressed();
@@ -218,8 +267,80 @@ public class MainActivity extends ComponentActivity {
             pendingOpenReviewRecommendations = false;
             showReviewRecommendationsPage();
         } else {
-            showNotebookListPage();
+            showHomePage();
         }
+    }
+
+    private void showHomePage() {
+        showingHome = true;
+        showingNotebookList = false;
+        showingMistakeList = false;
+        showingMistakeDetail = false;
+        showingAddMistake = false;
+        showingEditMistake = false;
+        showingReviewRecommendations = false;
+        showingReminderSettings = false;
+        showingStatsOverview = false;
+        showingRegister = false;
+        returnToReviewRecommendations = false;
+        currentNotebook = null;
+        currentMistakeId = -1;
+
+        LinearLayout root = baseRoot();
+        root.setPadding(dp(20), dp(36), dp(20), dp(20));
+
+        TextView title = text("智能错题本", 28, GREEN_DARK);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        root.addView(title, matchWrap());
+
+        TextView welcome = text("欢迎回来，开始今天的学习吧", 16, TEXT_SECONDARY);
+        root.addView(welcome, marginParams(-1, -2, 0, dp(8), 0, dp(24)));
+
+        ScrollView scrollView = new ScrollView(this);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        scrollView.addView(actions, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT
+        ));
+        root.addView(scrollView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
+        actions.addView(homeActionRow(
+                "我的错题本",
+                "管理你的错题本和错题",
+                TEXT_PRIMARY,
+                view -> showNotebookListPage()
+        ), marginParams(-1, -2, 0, 0, 0, dp(12)));
+        actions.addView(homeActionRow(
+                "今日推荐复习",
+                "根据遗忘概率推荐需要复习的错题",
+                TEXT_PRIMARY,
+                view -> showReviewRecommendationsPage()
+        ), marginParams(-1, -2, 0, 0, 0, dp(12)));
+        actions.addView(homeActionRow(
+                "复习提醒设置",
+                "设置每日复习通知时间",
+                TEXT_PRIMARY,
+                view -> showReminderSettingsPage()
+        ), marginParams(-1, -2, 0, 0, 0, dp(12)));
+        actions.addView(homeActionRow(
+                "学习统计",
+                "查看你的错题和复习数据",
+                TEXT_PRIMARY,
+                view -> showStatsOverviewPage()
+        ), marginParams(-1, -2, 0, 0, 0, dp(12)));
+        actions.addView(homeActionRow(
+                "退出登录",
+                "退出当前账号",
+                ERROR,
+                view -> confirmLogout()
+        ), marginParams(-1, -2, 0, 0, 0, 0));
+
+        setContentView(root);
     }
 
     private void checkLoginState() {
@@ -248,12 +369,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showLoginPage() {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = null;
@@ -262,7 +386,7 @@ public class MainActivity extends ComponentActivity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(dp(24), dp(56), dp(24), dp(24));
 
-        TextView title = text("错题管理", 28, TEXT_PRIMARY);
+        TextView title = text("智能错题本", 28, GREEN_DARK);
         title.setGravity(Gravity.CENTER);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         root.addView(title, matchWrap());
@@ -286,14 +410,12 @@ public class MainActivity extends ComponentActivity {
 
         Button loginButton = new Button(this);
         loginButton.setText("登录");
-        loginButton.setTextSize(16);
-        loginButton.setTextColor(Color.WHITE);
-        loginButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(loginButton);
         root.addView(loginButton, marginParams(-1, dp(52), 0, 0, 0, dp(12)));
 
         Button registerEntryButton = new Button(this);
         registerEntryButton.setText("没有账号？注册");
-        registerEntryButton.setTextSize(15);
+        styleSecondaryButton(registerEntryButton);
         registerEntryButton.setOnClickListener(view -> showRegisterPage());
         root.addView(registerEntryButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
 
@@ -301,7 +423,7 @@ public class MainActivity extends ComponentActivity {
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, marginParams(-2, -2, 0, dp(4), 0, dp(8)));
 
-        TextView errorText = text("", 14, Color.rgb(185, 28, 28));
+        TextView errorText = text("", 14, ERROR);
         errorText.setGravity(Gravity.CENTER);
         root.addView(errorText, matchWrap());
 
@@ -344,12 +466,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showRegisterPage() {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = true;
         returnToReviewRecommendations = false;
         currentNotebook = null;
@@ -359,12 +484,12 @@ public class MainActivity extends ComponentActivity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(dp(24), dp(44), dp(24), dp(24));
 
-        TextView title = text("注册账号", 28, TEXT_PRIMARY);
+        TextView title = text("智能错题本", 28, GREEN_DARK);
         title.setGravity(Gravity.CENTER);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         root.addView(title, matchWrap());
 
-        TextView subtitle = text("注册后自动登录并进入错题本", 15, TEXT_SECONDARY);
+        TextView subtitle = text("注册账号，开始整理你的错题", 15, TEXT_SECONDARY);
         subtitle.setGravity(Gravity.CENTER);
         root.addView(subtitle, marginParams(-1, -2, 0, dp(8), 0, dp(28)));
 
@@ -391,14 +516,12 @@ public class MainActivity extends ComponentActivity {
 
         Button registerButton = new Button(this);
         registerButton.setText("注册");
-        registerButton.setTextSize(16);
-        registerButton.setTextColor(Color.WHITE);
-        registerButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(registerButton);
         root.addView(registerButton, marginParams(-1, dp(52), 0, 0, 0, dp(12)));
 
         Button backLoginButton = new Button(this);
         backLoginButton.setText("返回登录");
-        backLoginButton.setTextSize(15);
+        styleSecondaryButton(backLoginButton);
         backLoginButton.setOnClickListener(view -> showLoginPage());
         root.addView(backLoginButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
 
@@ -406,7 +529,7 @@ public class MainActivity extends ComponentActivity {
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, marginParams(-2, -2, 0, dp(4), 0, dp(8)));
 
-        TextView errorText = text("", 14, Color.rgb(185, 28, 28));
+        TextView errorText = text("", 14, ERROR);
         errorText.setGravity(Gravity.CENTER);
         root.addView(errorText, matchWrap());
 
@@ -457,7 +580,7 @@ public class MainActivity extends ComponentActivity {
                         passwordInput.setEnabled(true);
                         confirmPasswordInput.setEnabled(true);
                         progressBar.setVisibility(View.GONE);
-                        errorText.setTextColor(Color.rgb(185, 28, 28));
+                        errorText.setTextColor(ERROR);
                         errorText.setText(readableMessage(exception));
                     });
                 }
@@ -468,12 +591,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showNotebookListPage() {
+        showingHome = false;
+        showingNotebookList = true;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = null;
@@ -481,27 +607,16 @@ public class MainActivity extends ComponentActivity {
         LinearLayout root = baseRoot();
         root.setPadding(dp(20), dp(28), dp(20), dp(20));
 
-        TextView title = text("我的错题本", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        Button backButton = new Button(this);
+        backButton.setText("返回首页");
+        styleSecondaryButton(backButton);
+        backButton.setOnClickListener(view -> showHomePage());
+        root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
+
+        TextView title = pageTitle("我的错题本");
         root.addView(title, matchWrap());
 
-        Button reviewButton = new Button(this);
-        reviewButton.setText("今日推荐复习");
-        reviewButton.setTextSize(16);
-        reviewButton.setTextColor(Color.WHITE);
-        reviewButton.setBackgroundColor(BLUE);
-        reviewButton.setOnClickListener(view -> showReviewRecommendationsPage());
-        root.addView(reviewButton, marginParams(-1, dp(48), 0, dp(12), 0, dp(12)));
-
-        Button reminderButton = new Button(this);
-        reminderButton.setText("复习提醒设置");
-        reminderButton.setTextSize(16);
-        reminderButton.setTextColor(Color.WHITE);
-        reminderButton.setBackgroundColor(BLUE);
-        reminderButton.setOnClickListener(view -> showReminderSettingsPage());
-        root.addView(reminderButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
-
-        TextView status = text("正在加载错题本...", 15, TEXT_SECONDARY);
+        TextView status = statusText("正在加载错题本...");
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
 
         ScrollView scrollView = new ScrollView(this);
@@ -519,14 +634,13 @@ public class MainActivity extends ComponentActivity {
 
         Button retryButton = new Button(this);
         retryButton.setText("重新加载");
+        styleSecondaryButton(retryButton);
         retryButton.setVisibility(View.GONE);
         root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
 
         Button createNotebookButton = new Button(this);
         createNotebookButton.setText("新建错题本");
-        createNotebookButton.setTextSize(16);
-        createNotebookButton.setTextColor(Color.WHITE);
-        createNotebookButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(createNotebookButton);
         createNotebookButton.setOnClickListener(view -> showNotebookNameDialog(
                 "新建错题本",
                 "",
@@ -553,7 +667,7 @@ public class MainActivity extends ComponentActivity {
             } catch (ApiException | IOException | JSONException exception) {
                 runOnMain(() -> {
                     status.setText(readableMessage(exception));
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     retryButton.setVisibility(View.VISIBLE);
                 });
             }
@@ -570,7 +684,7 @@ public class MainActivity extends ComponentActivity {
         listContainer.removeAllViews();
 
         if (notebooks.isEmpty()) {
-            status.setText("暂无错题本");
+            status.setText("暂无错题本，点击新建开始学习");
             status.setTextColor(TEXT_SECONDARY);
             return;
         }
@@ -586,7 +700,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(16), dp(14), dp(16), dp(14));
-        row.setBackgroundColor(Color.WHITE);
+        applyCardStyle(row);
         row.setClickable(true);
         row.setOnClickListener(view -> showMistakeListPage(notebook));
 
@@ -606,7 +720,7 @@ public class MainActivity extends ComponentActivity {
 
         Button editButton = new Button(this);
         editButton.setText("编辑");
-        editButton.setTextSize(14);
+        styleSecondaryButton(editButton);
         editButton.setOnClickListener(view -> showNotebookNameDialog(
                 "编辑错题本",
                 displayNotebookName(notebook),
@@ -620,9 +734,7 @@ public class MainActivity extends ComponentActivity {
 
         Button deleteButton = new Button(this);
         deleteButton.setText("删除");
-        deleteButton.setTextSize(14);
-        deleteButton.setTextColor(Color.WHITE);
-        deleteButton.setBackgroundColor(Color.rgb(220, 38, 38));
+        styleDangerButton(deleteButton);
         deleteButton.setOnClickListener(view -> confirmDeleteNotebook(notebook));
         LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(
                 0,
@@ -633,6 +745,65 @@ public class MainActivity extends ComponentActivity {
         actions.addView(deleteButton, deleteParams);
         row.addView(actions, marginParams(-1, dp(44), 0, dp(10), 0, 0));
         return row;
+    }
+
+    private View homeActionRow(
+            String title,
+            String subtitle,
+            int titleColor,
+            View.OnClickListener listener
+    ) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(16), dp(16), dp(16));
+        applyCardStyle(row);
+        row.setClickable(true);
+        row.setOnClickListener(listener);
+
+        LinearLayout textContainer = new LinearLayout(this);
+        textContainer.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = text(title, 18, titleColor);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+        textContainer.addView(titleView, matchWrap());
+
+        TextView subtitleView = text(subtitle, 14, TEXT_SECONDARY);
+        textContainer.addView(subtitleView, marginParams(-1, -2, 0, dp(6), 0, 0));
+
+        row.addView(textContainer, new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+        ));
+
+        TextView arrow = text(">", 20, TEXT_SECONDARY);
+        arrow.setGravity(Gravity.CENTER);
+        row.addView(arrow, new LinearLayout.LayoutParams(
+                dp(28),
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        return row;
+    }
+
+    private View statsCard(String label, String value, String subtitle) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        applyCardStyle(card);
+
+        TextView labelView = text(label, 14, GREEN_DARK);
+        labelView.setTypeface(null, android.graphics.Typeface.BOLD);
+        card.addView(labelView, matchWrap());
+
+        TextView valueView = text(value, 28, TEXT_PRIMARY);
+        valueView.setTypeface(null, android.graphics.Typeface.BOLD);
+        card.addView(valueView, marginParams(-1, -2, 0, dp(4), 0, 0));
+
+        TextView subtitleView = text(subtitle, 13, TEXT_SECONDARY);
+        card.addView(subtitleView, marginParams(-1, -2, 0, dp(4), 0, 0));
+        return card;
     }
 
     private void loadNotebookMastery(int notebookId, TextView masteryText) {
@@ -752,13 +923,45 @@ public class MainActivity extends ComponentActivity {
         });
     }
 
+    private void confirmLogout() {
+        new AlertDialog.Builder(this)
+                .setTitle("退出登录")
+                .setMessage("确定要退出当前账号吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", (dialog, which) -> logout())
+                .show();
+    }
+
+    private void logout() {
+        Toast.makeText(this, "正在退出登录...", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            try {
+                apiClient.logout();
+                runOnMain(() -> {
+                    Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show();
+                    pendingOpenReviewRecommendations = false;
+                    showLoginPage();
+                });
+            } catch (ApiException | IOException | JSONException exception) {
+                runOnMain(() -> Toast.makeText(
+                        this,
+                        readableMessage(exception),
+                        Toast.LENGTH_SHORT
+                ).show());
+            }
+        });
+    }
+
     private void showReviewRecommendationsPage() {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = true;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = null;
@@ -768,15 +971,15 @@ public class MainActivity extends ComponentActivity {
         root.setPadding(dp(20), dp(28), dp(20), dp(20));
 
         Button backButton = new Button(this);
-        backButton.setText("返回错题本");
-        backButton.setOnClickListener(view -> showNotebookListPage());
+        backButton.setText("返回首页");
+        styleSecondaryButton(backButton);
+        backButton.setOnClickListener(view -> showHomePage());
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("今日推荐复习", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("今日推荐复习");
         root.addView(title, matchWrap());
 
-        TextView status = text("正在加载推荐复习...", 15, TEXT_SECONDARY);
+        TextView status = statusText("正在加载推荐复习...");
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
 
         ScrollView scrollView = new ScrollView(this);
@@ -794,6 +997,7 @@ public class MainActivity extends ComponentActivity {
 
         Button retryButton = new Button(this);
         retryButton.setText("重新加载");
+        styleSecondaryButton(retryButton);
         retryButton.setVisibility(View.GONE);
         root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
         retryButton.setOnClickListener(view -> loadReviewRecommendations(status, listContainer, retryButton));
@@ -803,12 +1007,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showReminderSettingsPage() {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = true;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = null;
@@ -822,15 +1029,15 @@ public class MainActivity extends ComponentActivity {
         root.setPadding(dp(20), dp(28), dp(20), dp(20));
 
         Button backButton = new Button(this);
-        backButton.setText("返回错题本");
-        backButton.setOnClickListener(view -> showNotebookListPage());
+        backButton.setText("返回首页");
+        styleSecondaryButton(backButton);
+        backButton.setOnClickListener(view -> showHomePage());
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("复习提醒设置", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("复习提醒设置");
         root.addView(title, matchWrap());
 
-        TextView status = text(reminderStatusText(enabled, savedHour, savedMinute), 15, TEXT_SECONDARY);
+        TextView status = statusText(reminderStatusText(enabled, savedHour, savedMinute));
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(16)));
 
         Switch reminderSwitch = new Switch(this);
@@ -856,9 +1063,7 @@ public class MainActivity extends ComponentActivity {
 
         Button saveButton = new Button(this);
         saveButton.setText("保存");
-        saveButton.setTextSize(16);
-        saveButton.setTextColor(Color.WHITE);
-        saveButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(saveButton);
         root.addView(saveButton, marginParams(-1, dp(52), 0, dp(12), 0, 0));
 
         reminderSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> status.setText(
@@ -896,6 +1101,118 @@ public class MainActivity extends ComponentActivity {
         setContentView(root);
     }
 
+    private void showStatsOverviewPage() {
+        showingHome = false;
+        showingNotebookList = false;
+        showingMistakeList = false;
+        showingMistakeDetail = false;
+        showingAddMistake = false;
+        showingEditMistake = false;
+        showingReviewRecommendations = false;
+        showingReminderSettings = false;
+        showingStatsOverview = true;
+        showingRegister = false;
+        returnToReviewRecommendations = false;
+        currentNotebook = null;
+        currentMistakeId = -1;
+
+        LinearLayout root = baseRoot();
+        root.setPadding(dp(20), dp(28), dp(20), dp(20));
+
+        Button backButton = new Button(this);
+        backButton.setText("返回首页");
+        styleSecondaryButton(backButton);
+        backButton.setOnClickListener(view -> showHomePage());
+        root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
+
+        TextView title = pageTitle("学习统计");
+        root.addView(title, matchWrap());
+
+        TextView status = statusText("统计数据加载中");
+        root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
+
+        ScrollView scrollView = new ScrollView(this);
+        LinearLayout statsContainer = new LinearLayout(this);
+        statsContainer.setOrientation(LinearLayout.VERTICAL);
+        scrollView.addView(statsContainer, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT
+        ));
+        root.addView(scrollView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
+        Button retryButton = new Button(this);
+        retryButton.setText("重新加载");
+        styleSecondaryButton(retryButton);
+        retryButton.setVisibility(View.GONE);
+        root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
+        retryButton.setOnClickListener(view -> loadStatsOverview(status, statsContainer, retryButton));
+
+        setContentView(root);
+        loadStatsOverview(status, statsContainer, retryButton);
+    }
+
+    private void loadStatsOverview(
+            TextView status,
+            LinearLayout statsContainer,
+            Button retryButton
+    ) {
+        status.setText("统计数据加载中");
+        status.setTextColor(TEXT_SECONDARY);
+        retryButton.setVisibility(View.GONE);
+        statsContainer.removeAllViews();
+
+        executor.execute(() -> {
+            try {
+                StatsOverview stats = apiClient.getStatsOverview();
+                runOnMain(() -> renderStatsOverview(stats, status, statsContainer, retryButton));
+            } catch (ApiException | IOException | JSONException exception) {
+                runOnMain(() -> {
+                    status.setText(readableMessage(exception));
+                    status.setTextColor(ERROR);
+                    retryButton.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+    }
+
+    private void renderStatsOverview(
+            StatsOverview stats,
+            TextView status,
+            LinearLayout statsContainer,
+            Button retryButton
+    ) {
+        retryButton.setVisibility(View.GONE);
+        statsContainer.removeAllViews();
+        status.setText("统计数据已更新");
+        status.setTextColor(TEXT_SECONDARY);
+
+        statsContainer.addView(statsCard("错题本数量", String.valueOf(stats.notebookCount), "已创建的错题本"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("错题总数", String.valueOf(stats.mistakeCount), "当前账号下的全部错题"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("累计复习次数", String.valueOf(stats.reviewCountTotal), "所有错题的复习次数总和"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("累计错误次数", String.valueOf(stats.mistakeCountTotal), "仍需重点关注的错误记录"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("高遗忘风险错题数", String.valueOf(stats.highRiskCount), "遗忘概率不低于 60%"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard(
+                "平均掌握度",
+                stats.averageMastery + "%",
+                "平均遗忘概率 " + formatProbability(stats.averageForgettingProbability)
+        ), marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("今日复习次数", String.valueOf(stats.todayReviewCount), "今天已记录的复习反馈"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("本周新增错题数", String.valueOf(stats.weekNewMistakeCount), "本周创建的错题"),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        statsContainer.addView(statsCard("本周复习次数", String.valueOf(stats.weekReviewCount), "本周已记录的复习反馈"),
+                marginParams(-1, -2, 0, 0, 0, 0));
+    }
+
     private void loadReviewRecommendations(
             TextView status,
             LinearLayout listContainer,
@@ -918,7 +1235,7 @@ public class MainActivity extends ComponentActivity {
             } catch (ApiException | IOException | JSONException exception) {
                 runOnMain(() -> {
                     status.setText(readableMessage(exception));
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     retryButton.setVisibility(View.VISIBLE);
                 });
             }
@@ -954,7 +1271,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(16), dp(14), dp(16), dp(14));
-        row.setBackgroundColor(Color.WHITE);
+        applyCardStyle(row);
         row.setClickable(true);
         row.setOnClickListener(view -> showMistakeDetailPage(recommendation.id, true));
 
@@ -980,12 +1297,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showMistakeListPage(Notebook notebook) {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = true;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = notebook;
@@ -996,14 +1316,47 @@ public class MainActivity extends ComponentActivity {
 
         Button backButton = new Button(this);
         backButton.setText("返回错题本");
+        styleSecondaryButton(backButton);
         backButton.setOnClickListener(view -> showNotebookListPage());
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("错题列表 - " + displayNotebookName(notebook), 24, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("错题列表");
         root.addView(title, matchWrap());
 
-        TextView status = text("正在加载错题...", 15, TEXT_SECONDARY);
+        TextView notebookName = text(displayNotebookName(notebook), 15, TEXT_SECONDARY);
+        root.addView(notebookName, marginParams(-1, -2, 0, dp(4), 0, dp(10)));
+
+        EditText searchInput = input("搜索题目或解析", InputType.TYPE_CLASS_TEXT);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        Button searchButton = new Button(this);
+        searchButton.setText("搜索");
+        stylePrimaryButton(searchButton);
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams searchButtonParams = new LinearLayout.LayoutParams(dp(88), dp(48));
+        searchButtonParams.setMargins(dp(10), 0, 0, 0);
+        searchRow.addView(searchButton, searchButtonParams);
+        root.addView(searchRow, marginParams(-1, dp(48), 0, dp(2), 0, dp(10)));
+
+        final int[] selectedSortIndex = {0};
+        final int[] selectedFilterIndex = {0};
+        Button sortButton = new Button(this);
+        sortButton.setText("排序：" + MISTAKE_SORT_LABELS[selectedSortIndex[0]]);
+        styleSecondaryButton(sortButton);
+        Button filterButton = new Button(this);
+        filterButton.setText("筛选：" + FORGETTING_FILTER_LABELS[selectedFilterIndex[0]]);
+        styleSecondaryButton(filterButton);
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.addView(sortButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        LinearLayout.LayoutParams filterButtonParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        filterButtonParams.setMargins(dp(10), 0, 0, 0);
+        filterRow.addView(filterButton, filterButtonParams);
+        root.addView(filterRow, marginParams(-1, dp(46), 0, 0, 0, dp(10)));
+
+        TextView status = statusText("正在加载错题...");
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
 
         ScrollView scrollView = new ScrollView(this);
@@ -1021,41 +1374,77 @@ public class MainActivity extends ComponentActivity {
 
         Button addButton = new Button(this);
         addButton.setText("添加错题");
-        addButton.setTextSize(16);
-        addButton.setTextColor(Color.WHITE);
-        addButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(addButton);
         addButton.setOnClickListener(view -> showAddMistakePage(notebook));
         root.addView(addButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
 
         Button retryButton = new Button(this);
         retryButton.setText("重新加载");
+        styleSecondaryButton(retryButton);
         retryButton.setVisibility(View.GONE);
         root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
-        retryButton.setOnClickListener(view -> loadMistakes(notebook, status, listContainer, retryButton));
+
+        View.OnClickListener loadAction = view -> loadMistakes(
+                notebook,
+                status,
+                listContainer,
+                retryButton,
+                searchInput.getText().toString().trim(),
+                MISTAKE_SORT_VALUES[selectedSortIndex[0]],
+                FORGETTING_FILTER_VALUES[selectedFilterIndex[0]]
+        );
+        searchButton.setOnClickListener(loadAction);
+        retryButton.setOnClickListener(loadAction);
+        sortButton.setOnClickListener(view -> new AlertDialog.Builder(this)
+                .setTitle("选择排序")
+                .setItems(MISTAKE_SORT_LABELS, (dialog, which) -> {
+                    selectedSortIndex[0] = which;
+                    sortButton.setText("排序：" + MISTAKE_SORT_LABELS[which]);
+                    loadAction.onClick(sortButton);
+                })
+                .show());
+        filterButton.setOnClickListener(view -> new AlertDialog.Builder(this)
+                .setTitle("筛选遗忘概率")
+                .setItems(FORGETTING_FILTER_LABELS, (dialog, which) -> {
+                    selectedFilterIndex[0] = which;
+                    filterButton.setText("筛选：" + FORGETTING_FILTER_LABELS[which]);
+                    loadAction.onClick(filterButton);
+                })
+                .show());
 
         setContentView(root);
-        loadMistakes(notebook, status, listContainer, retryButton);
+        loadAction.onClick(searchButton);
     }
 
     private void loadMistakes(
             Notebook notebook,
             TextView status,
             LinearLayout listContainer,
-            Button retryButton
+            Button retryButton,
+            String keyword,
+            String sort,
+            String minForgetting
     ) {
-        status.setText("正在加载错题...");
+        boolean hasSearchOrFilter = !keyword.isEmpty() || !minForgetting.isEmpty();
+        status.setText(hasSearchOrFilter ? "正在查找错题..." : "正在加载错题...");
         status.setTextColor(TEXT_SECONDARY);
         retryButton.setVisibility(View.GONE);
         listContainer.removeAllViews();
 
         executor.execute(() -> {
             try {
-                List<Mistake> mistakes = apiClient.getMistakes(notebook.id);
-                runOnMain(() -> renderMistakes(mistakes, status, listContainer, retryButton));
+                List<Mistake> mistakes = apiClient.getMistakes(notebook.id, keyword, sort, minForgetting);
+                runOnMain(() -> renderMistakes(
+                        mistakes,
+                        status,
+                        listContainer,
+                        retryButton,
+                        hasSearchOrFilter
+                ));
             } catch (ApiException | IOException | JSONException exception) {
                 runOnMain(() -> {
                     status.setText(readableMessage(exception));
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     retryButton.setVisibility(View.VISIBLE);
                 });
             }
@@ -1066,13 +1455,14 @@ public class MainActivity extends ComponentActivity {
             List<Mistake> mistakes,
             TextView status,
             LinearLayout listContainer,
-            Button retryButton
+            Button retryButton,
+            boolean hasSearchOrFilter
     ) {
         retryButton.setVisibility(View.GONE);
         listContainer.removeAllViews();
 
         if (mistakes.isEmpty()) {
-            status.setText("暂无错题");
+            status.setText(hasSearchOrFilter ? "没有找到相关错题" : "暂无错题，点击添加第一道错题");
             status.setTextColor(TEXT_SECONDARY);
             return;
         }
@@ -1088,7 +1478,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(16), dp(14), dp(16), dp(14));
-        row.setBackgroundColor(Color.WHITE);
+        applyCardStyle(row);
         row.setClickable(true);
         row.setOnClickListener(view -> showMistakeDetailPage(mistake.id));
 
@@ -1105,12 +1495,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showAddMistakePage(Notebook notebook) {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = true;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = false;
         currentNotebook = notebook;
@@ -1121,11 +1514,11 @@ public class MainActivity extends ComponentActivity {
 
         Button backButton = new Button(this);
         backButton.setText("返回错题列表");
+        styleSecondaryButton(backButton);
         backButton.setOnClickListener(view -> showMistakeListPage(notebook));
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("添加错题", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("添加错题");
         root.addView(title, matchWrap());
 
         TextView notebookName = text("错题本：" + displayNotebookName(notebook), 15, TEXT_SECONDARY);
@@ -1154,14 +1547,12 @@ public class MainActivity extends ComponentActivity {
         contentInput.setGravity(Gravity.TOP | Gravity.START);
         form.addView(contentInput, marginParams(-1, dp(160), 0, 0, 0, dp(12)));
 
-        TextView messageText = text("", 14, Color.rgb(185, 28, 28));
+        TextView messageText = text("", 14, ERROR);
         form.addView(messageText, matchWrap());
 
         Button saveButton = new Button(this);
         saveButton.setText("保存");
-        saveButton.setTextSize(16);
-        saveButton.setTextColor(Color.WHITE);
-        saveButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(saveButton);
         root.addView(saveButton, marginParams(-1, dp(52), 0, dp(12), 0, 0));
 
         saveButton.setOnClickListener(view -> {
@@ -1191,7 +1582,7 @@ public class MainActivity extends ComponentActivity {
                         saveButton.setEnabled(true);
                         titleInput.setEnabled(true);
                         contentInput.setEnabled(true);
-                        messageText.setTextColor(Color.rgb(185, 28, 28));
+                        messageText.setTextColor(ERROR);
                         messageText.setText(readableMessage(exception));
                     });
                 }
@@ -1206,12 +1597,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showMistakeDetailPage(int mistakeId, boolean fromReviewRecommendations) {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = true;
         showingAddMistake = false;
         showingEditMistake = false;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         returnToReviewRecommendations = fromReviewRecommendations;
         currentMistakeId = mistakeId;
@@ -1221,6 +1615,7 @@ public class MainActivity extends ComponentActivity {
 
         Button backButton = new Button(this);
         backButton.setText(fromReviewRecommendations ? "返回推荐复习" : "返回错题列表");
+        styleSecondaryButton(backButton);
         backButton.setOnClickListener(view -> {
             if (returnToReviewRecommendations) {
                 showReviewRecommendationsPage();
@@ -1232,11 +1627,10 @@ public class MainActivity extends ComponentActivity {
         });
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("错题详情", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("错题详情");
         root.addView(title, matchWrap());
 
-        TextView status = text("正在加载错题详情...", 15, TEXT_SECONDARY);
+        TextView status = statusText("正在加载错题详情...");
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
 
         ScrollView scrollView = new ScrollView(this);
@@ -1254,6 +1648,7 @@ public class MainActivity extends ComponentActivity {
 
         Button retryButton = new Button(this);
         retryButton.setText("重新加载");
+        styleSecondaryButton(retryButton);
         retryButton.setVisibility(View.GONE);
         root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
         retryButton.setOnClickListener(view -> loadMistakeDetail(mistakeId, status, detailContainer, retryButton));
@@ -1280,7 +1675,7 @@ public class MainActivity extends ComponentActivity {
             } catch (ApiException | IOException | JSONException exception) {
                 runOnMain(() -> {
                     status.setText(readableMessage(exception));
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     retryButton.setVisibility(View.VISIBLE);
                 });
             }
@@ -1300,47 +1695,53 @@ public class MainActivity extends ComponentActivity {
 
         Button editButton = new Button(this);
         editButton.setText("编辑");
-        editButton.setTextSize(16);
-        editButton.setTextColor(Color.WHITE);
-        editButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(editButton);
         editButton.setOnClickListener(view -> showEditMistakePage(detail));
-        detailContainer.addView(editButton, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
 
         Button deleteButton = new Button(this);
         deleteButton.setText("删除");
-        deleteButton.setTextSize(16);
-        deleteButton.setTextColor(Color.WHITE);
-        deleteButton.setBackgroundColor(Color.rgb(220, 38, 38));
+        styleDangerButton(deleteButton);
         deleteButton.setOnClickListener(view -> confirmDeleteMistake(detail.id, status, deleteButton));
-        detailContainer.addView(deleteButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
+
+        LinearLayout editActions = new LinearLayout(this);
+        editActions.setOrientation(LinearLayout.HORIZONTAL);
+        editActions.addView(editButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        deleteParams.setMargins(dp(10), 0, 0, 0);
+        editActions.addView(deleteButton, deleteParams);
+        detailContainer.addView(editActions, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
 
         Button uploadImageButton = new Button(this);
         uploadImageButton.setText("上传图片");
-        uploadImageButton.setTextSize(16);
-        uploadImageButton.setTextColor(Color.WHITE);
-        uploadImageButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(uploadImageButton);
         uploadImageButton.setOnClickListener(view -> openImagePicker(detail.id, status, uploadImageButton));
-        detailContainer.addView(uploadImageButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
 
         Button cameraUploadButton = new Button(this);
         cameraUploadButton.setText("拍照上传");
-        cameraUploadButton.setTextSize(16);
-        cameraUploadButton.setTextColor(Color.WHITE);
-        cameraUploadButton.setBackgroundColor(BLUE);
+        styleSecondaryButton(cameraUploadButton);
         cameraUploadButton.setOnClickListener(view -> openCameraForUpload(detail.id, status, cameraUploadButton));
-        detailContainer.addView(cameraUploadButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
+
+        LinearLayout imageActions = new LinearLayout(this);
+        imageActions.setOrientation(LinearLayout.HORIZONTAL);
+        imageActions.addView(uploadImageButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams cameraParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        cameraParams.setMargins(dp(10), 0, 0, 0);
+        imageActions.addView(cameraUploadButton, cameraParams);
+        detailContainer.addView(imageActions, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
+
+        Button aiAnalysisButton = new Button(this);
+        aiAnalysisButton.setText("AI 分析");
+        styleSecondaryButton(aiAnalysisButton);
+        aiAnalysisButton.setOnClickListener(view -> loadAiAnalysis(detail.id, status, aiAnalysisButton));
+        detailContainer.addView(aiAnalysisButton, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
 
         Button rememberedButton = new Button(this);
         rememberedButton.setText("已掌握");
-        rememberedButton.setTextSize(16);
-        rememberedButton.setTextColor(Color.WHITE);
-        rememberedButton.setBackgroundColor(Color.rgb(22, 163, 74));
+        stylePrimaryButton(rememberedButton);
 
         Button forgotButton = new Button(this);
         forgotButton.setText("仍然不会");
-        forgotButton.setTextSize(16);
-        forgotButton.setTextColor(Color.WHITE);
-        forgotButton.setBackgroundColor(Color.rgb(234, 88, 12));
+        styleWarningButton(forgotButton);
 
         rememberedButton.setOnClickListener(view -> submitReviewFeedback(
                 detail.id,
@@ -1356,23 +1757,34 @@ public class MainActivity extends ComponentActivity {
                 rememberedButton,
                 forgotButton
         ));
-        detailContainer.addView(rememberedButton, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
-        detailContainer.addView(forgotButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
+        LinearLayout reviewActions = new LinearLayout(this);
+        reviewActions.setOrientation(LinearLayout.HORIZONTAL);
+        reviewActions.addView(rememberedButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams forgotParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        forgotParams.setMargins(dp(10), 0, 0, 0);
+        reviewActions.addView(forgotButton, forgotParams);
+        detailContainer.addView(reviewActions, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
 
-        detailContainer.addView(sectionBlock("题目", detail.title.isEmpty() ? "未命名错题" : detail.title));
-        detailContainer.addView(sectionBlock("内容/解析", detail.content.isEmpty() ? "暂无内容" : detail.content));
-        detailContainer.addView(sectionBlock("复习信息", detailMeta(detail)));
-        detailContainer.addView(sectionBlock("创建时间", detail.createdAt.isEmpty() ? "暂无创建时间" : detail.createdAt));
+        detailContainer.addView(sectionBlock("题目", detail.title.isEmpty() ? "未命名错题" : detail.title),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("内容/解析", detail.content.isEmpty() ? "暂无内容" : detail.content),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("复习信息", detailMeta(detail)),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("创建时间", detail.createdAt.isEmpty() ? "暂无创建时间" : detail.createdAt),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
 
         if (detail.imageUrl.isEmpty()) {
-            detailContainer.addView(sectionBlock("图片", "暂无图片"));
+            detailContainer.addView(sectionBlock("图片", "暂无图片"),
+                    marginParams(-1, -2, 0, 0, 0, dp(10)));
         } else {
             LinearLayout imageBlock = new LinearLayout(this);
             imageBlock.setOrientation(LinearLayout.VERTICAL);
             imageBlock.setPadding(dp(16), dp(14), dp(16), dp(14));
-            imageBlock.setBackgroundColor(Color.WHITE);
+            applyCardStyle(imageBlock);
 
-            TextView imageTitle = text("图片", 14, TEXT_SECONDARY);
+            TextView imageTitle = text("图片", 14, GREEN_DARK);
+            imageTitle.setTypeface(null, android.graphics.Typeface.BOLD);
             imageBlock.addView(imageTitle, matchWrap());
 
             TextView imageStatus = text("正在加载图片...", 14, TEXT_SECONDARY);
@@ -1380,6 +1792,7 @@ public class MainActivity extends ComponentActivity {
 
             ImageView imageView = new ImageView(this);
             imageView.setAdjustViewBounds(true);
+            imageView.setMaxHeight(dp(320));
             imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
             imageView.setVisibility(View.GONE);
             imageBlock.addView(imageView, marginParams(-1, -2, 0, 0, 0, 0));
@@ -1387,6 +1800,89 @@ public class MainActivity extends ComponentActivity {
             detailContainer.addView(imageBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
             loadDetailImage(detail.imageUrl, imageView, imageStatus);
         }
+    }
+
+    private void loadAiAnalysis(int mistakeId, TextView status, Button aiAnalysisButton) {
+        String originalText = aiAnalysisButton.getText().toString();
+        aiAnalysisButton.setEnabled(false);
+        aiAnalysisButton.setText("分析中...");
+        status.setTextColor(TEXT_SECONDARY);
+        status.setText("分析中");
+
+        executor.execute(() -> {
+            try {
+                AiAnalysis analysis = apiClient.getAiAnalysis(mistakeId);
+                runOnMain(() -> {
+                    aiAnalysisButton.setEnabled(true);
+                    aiAnalysisButton.setText(originalText);
+                    status.setTextColor(TEXT_SECONDARY);
+                    status.setText("分析完成");
+                    showAiAnalysisDialog(analysis);
+                });
+            } catch (ApiException | IOException | JSONException exception) {
+                runOnMain(() -> {
+                    aiAnalysisButton.setEnabled(true);
+                    aiAnalysisButton.setText(originalText);
+                    status.setTextColor(ERROR);
+                    status.setText(readableMessage(exception));
+                });
+            }
+        });
+    }
+
+    private void showAiAnalysisDialog(AiAnalysis analysis) {
+        String message = "错因分析\n"
+                + safeText(analysis.analysis, "暂无分析内容")
+                + "\n\n可能原因\n"
+                + bulletList(analysis.possibleReasons)
+                + "\n\n学习建议\n"
+                + bulletList(analysis.studySuggestions)
+                + "\n\n复习优先级：" + reviewPriorityLabel(analysis.reviewPriority);
+
+        new AlertDialog.Builder(this)
+                .setTitle("AI 错因分析")
+                .setMessage(message)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private String bulletList(List<String> items) {
+        if (items == null || items.isEmpty()) {
+            return "暂无";
+        }
+
+        StringBuilder builder = new StringBuilder();
+        for (String item : items) {
+            if (item == null || item.trim().isEmpty()) {
+                continue;
+            }
+            if (builder.length() > 0) {
+                builder.append("\n");
+            }
+            builder.append("• ").append(item.trim());
+        }
+        return builder.length() == 0 ? "暂无" : builder.toString();
+    }
+
+    private String safeText(String value, String fallback) {
+        if (value == null || value.trim().isEmpty()) {
+            return fallback;
+        }
+        return value.trim();
+    }
+
+    private String reviewPriorityLabel(String priority) {
+        String normalized = priority == null ? "" : priority.trim().toLowerCase();
+        if ("high".equals(normalized)) {
+            return "高";
+        }
+        if ("medium".equals(normalized)) {
+            return "中";
+        }
+        if ("low".equals(normalized)) {
+            return "低";
+        }
+        return priority == null || priority.trim().isEmpty() ? "暂无" : priority.trim();
     }
 
     @SuppressWarnings("deprecation")
@@ -1406,7 +1902,7 @@ public class MainActivity extends ComponentActivity {
         } catch (Exception exception) {
             pendingImageUploadMistakeId = -1;
             clearPendingImageUploadViews();
-            status.setTextColor(Color.rgb(185, 28, 28));
+            status.setTextColor(ERROR);
             status.setText("无法打开图片选择器");
         }
     }
@@ -1430,7 +1926,7 @@ public class MainActivity extends ComponentActivity {
             pendingCameraImageUri = null;
             deletePendingCameraFile();
             clearPendingImageUploadViews();
-            status.setTextColor(Color.rgb(185, 28, 28));
+            status.setTextColor(ERROR);
             status.setText("无法打开相机");
         }
     }
@@ -1502,7 +1998,7 @@ public class MainActivity extends ComponentActivity {
                         uploadButton.setText(pendingImageUploadButtonText);
                     }
                     if (status != null) {
-                        status.setTextColor(Color.rgb(185, 28, 28));
+                        status.setTextColor(ERROR);
                         status.setText(readableMessage(exception));
                     } else {
                         Toast.makeText(this, readableMessage(exception), Toast.LENGTH_SHORT).show();
@@ -1550,7 +2046,7 @@ public class MainActivity extends ComponentActivity {
                     forgotButton.setEnabled(true);
                     rememberedButton.setText(originalRememberedText);
                     forgotButton.setText(originalForgotText);
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     status.setText(readableMessage(exception));
                 });
             }
@@ -1588,7 +2084,7 @@ public class MainActivity extends ComponentActivity {
                 runOnMain(() -> {
                     deleteButton.setEnabled(true);
                     deleteButton.setText("删除");
-                    status.setTextColor(Color.rgb(185, 28, 28));
+                    status.setTextColor(ERROR);
                     status.setText(readableMessage(exception));
                 });
             }
@@ -1596,12 +2092,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showEditMistakePage(MistakeDetail detail) {
+        showingHome = false;
+        showingNotebookList = false;
         showingMistakeList = false;
         showingMistakeDetail = false;
         showingAddMistake = false;
         showingEditMistake = true;
         showingReviewRecommendations = false;
         showingReminderSettings = false;
+        showingStatsOverview = false;
         showingRegister = false;
         currentMistakeId = detail.id;
 
@@ -1610,14 +2109,14 @@ public class MainActivity extends ComponentActivity {
 
         Button backButton = new Button(this);
         backButton.setText("返回错题详情");
+        styleSecondaryButton(backButton);
         backButton.setOnClickListener(view -> showMistakeDetailPage(detail.id, returnToReviewRecommendations));
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
-        TextView title = text("编辑错题", 26, TEXT_PRIMARY);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView title = pageTitle("编辑错题");
         root.addView(title, matchWrap());
 
-        TextView status = text("", 14, Color.rgb(185, 28, 28));
+        TextView status = text("", 14, ERROR);
         root.addView(status, marginParams(-1, -2, 0, dp(8), 0, dp(12)));
 
         ScrollView scrollView = new ScrollView(this);
@@ -1647,9 +2146,7 @@ public class MainActivity extends ComponentActivity {
 
         Button saveButton = new Button(this);
         saveButton.setText("保存");
-        saveButton.setTextSize(16);
-        saveButton.setTextColor(Color.WHITE);
-        saveButton.setBackgroundColor(BLUE);
+        stylePrimaryButton(saveButton);
         root.addView(saveButton, marginParams(-1, dp(52), 0, dp(12), 0, 0));
 
         saveButton.setOnClickListener(view -> {
@@ -1657,7 +2154,7 @@ public class MainActivity extends ComponentActivity {
             String content = contentInput.getText().toString().trim();
 
             if (mistakeTitle.isEmpty()) {
-                status.setTextColor(Color.rgb(185, 28, 28));
+                status.setTextColor(ERROR);
                 status.setText("题目不能为空");
                 return;
             }
@@ -1682,7 +2179,7 @@ public class MainActivity extends ComponentActivity {
                         saveButton.setText("保存");
                         titleInput.setEnabled(true);
                         contentInput.setEnabled(true);
-                        status.setTextColor(Color.rgb(185, 28, 28));
+                        status.setTextColor(ERROR);
                         status.setText(readableMessage(exception));
                     });
                 }
@@ -1699,7 +2196,7 @@ public class MainActivity extends ComponentActivity {
                 runOnMain(() -> {
                     if (bitmap == null) {
                         imageStatus.setText("图片加载失败");
-                        imageStatus.setTextColor(Color.rgb(185, 28, 28));
+                        imageStatus.setTextColor(ERROR);
                         return;
                     }
                     imageStatus.setVisibility(View.GONE);
@@ -1709,7 +2206,7 @@ public class MainActivity extends ComponentActivity {
             } catch (IOException exception) {
                 runOnMain(() -> {
                     imageStatus.setText("图片加载失败");
-                    imageStatus.setTextColor(Color.rgb(185, 28, 28));
+                    imageStatus.setTextColor(ERROR);
                 });
             }
         });
@@ -1719,9 +2216,10 @@ public class MainActivity extends ComponentActivity {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
         block.setPadding(dp(16), dp(14), dp(16), dp(14));
-        block.setBackgroundColor(Color.WHITE);
+        applyCardStyle(block);
 
-        TextView labelView = text(label, 14, TEXT_SECONDARY);
+        TextView labelView = text(label, 14, GREEN_DARK);
+        labelView.setTypeface(null, android.graphics.Typeface.BOLD);
         block.addView(labelView, matchWrap());
 
         TextView valueView = text(value, 16, TEXT_PRIMARY);
@@ -1887,8 +2385,11 @@ public class MainActivity extends ComponentActivity {
         editText.setHint(hint);
         editText.setTextSize(16);
         editText.setInputType(inputType);
+        editText.setTextColor(TEXT_PRIMARY);
+        editText.setHintTextColor(TEXT_SECONDARY);
+        editText.setSingleLine(false);
         editText.setPadding(dp(14), 0, dp(14), 0);
-        editText.setBackgroundColor(Color.WHITE);
+        editText.setBackground(roundedBackground(CARD_BACKGROUND, BORDER, 12));
         return editText;
     }
 
@@ -1898,6 +2399,58 @@ public class MainActivity extends ComponentActivity {
         textView.setTextSize(sp);
         textView.setTextColor(color);
         return textView;
+    }
+
+    private TextView pageTitle(String value) {
+        TextView title = text(value, 26, TEXT_PRIMARY);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        return title;
+    }
+
+    private TextView statusText(String value) {
+        TextView status = text(value, 15, TEXT_SECONDARY);
+        status.setPadding(0, dp(2), 0, dp(2));
+        return status;
+    }
+
+    private void applyCardStyle(View view) {
+        view.setBackground(roundedBackground(CARD_BACKGROUND, BORDER, 14));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            view.setElevation(dp(2));
+        }
+    }
+
+    private void stylePrimaryButton(Button button) {
+        styleButton(button, GREEN_PRIMARY, Color.WHITE, GREEN_PRIMARY);
+    }
+
+    private void styleSecondaryButton(Button button) {
+        styleButton(button, GREEN_SOFT, GREEN_DARK, GREEN_BORDER);
+    }
+
+    private void styleDangerButton(Button button) {
+        styleButton(button, DANGER, Color.WHITE, DANGER);
+    }
+
+    private void styleWarningButton(Button button) {
+        styleButton(button, WARNING, Color.WHITE, WARNING);
+    }
+
+    private void styleButton(Button button, int fillColor, int textColor, int strokeColor) {
+        button.setTextSize(15);
+        button.setTextColor(textColor);
+        button.setAllCaps(false);
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setBackground(roundedBackground(fillColor, strokeColor, 12));
+    }
+
+    private GradientDrawable roundedBackground(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fillColor);
+        drawable.setCornerRadius(dp(radiusDp));
+        drawable.setStroke(dp(1), strokeColor);
+        return drawable;
     }
 
     private LinearLayout.LayoutParams matchWrap() {
@@ -1976,6 +2529,43 @@ public class MainActivity extends ComponentActivity {
             this.mistakeCount = mistakeCount;
             this.hasAverageForgettingProbability = hasAverageForgettingProbability;
             this.averageForgettingProbability = averageForgettingProbability;
+        }
+    }
+
+    private static class StatsOverview {
+        final int notebookCount;
+        final int mistakeCount;
+        final int reviewCountTotal;
+        final int mistakeCountTotal;
+        final int highRiskCount;
+        final double averageForgettingProbability;
+        final int averageMastery;
+        final int todayReviewCount;
+        final int weekNewMistakeCount;
+        final int weekReviewCount;
+
+        StatsOverview(
+                int notebookCount,
+                int mistakeCount,
+                int reviewCountTotal,
+                int mistakeCountTotal,
+                int highRiskCount,
+                double averageForgettingProbability,
+                int averageMastery,
+                int todayReviewCount,
+                int weekNewMistakeCount,
+                int weekReviewCount
+        ) {
+            this.notebookCount = notebookCount;
+            this.mistakeCount = mistakeCount;
+            this.reviewCountTotal = reviewCountTotal;
+            this.mistakeCountTotal = mistakeCountTotal;
+            this.highRiskCount = highRiskCount;
+            this.averageForgettingProbability = averageForgettingProbability;
+            this.averageMastery = averageMastery;
+            this.todayReviewCount = todayReviewCount;
+            this.weekNewMistakeCount = weekNewMistakeCount;
+            this.weekReviewCount = weekReviewCount;
         }
     }
 
@@ -2072,6 +2662,28 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private static class AiAnalysis {
+        final int mistakeId;
+        final String analysis;
+        final List<String> possibleReasons;
+        final List<String> studySuggestions;
+        final String reviewPriority;
+
+        AiAnalysis(
+                int mistakeId,
+                String analysis,
+                List<String> possibleReasons,
+                List<String> studySuggestions,
+                String reviewPriority
+        ) {
+            this.mistakeId = mistakeId;
+            this.analysis = analysis;
+            this.possibleReasons = possibleReasons;
+            this.studySuggestions = studySuggestions;
+            this.reviewPriority = reviewPriority;
+        }
+    }
+
     private static class ApiException extends Exception {
         ApiException(String message) {
             super(message);
@@ -2106,6 +2718,11 @@ public class MainActivity extends ComponentActivity {
             body.put("username", username);
             body.put("password", password);
             request("POST", "/api/register", body);
+        }
+
+        void logout() throws IOException, JSONException, ApiException {
+            request("POST", "/api/logout", null);
+            logoutClearSession();
         }
 
         void createNotebook(String name) throws IOException, JSONException, ApiException {
@@ -2237,6 +2854,23 @@ public class MainActivity extends ComponentActivity {
                     hasAverageForgettingProbability
                             ? data.optDouble("average_forgetting_probability")
                             : 0.0
+                    );
+        }
+
+        StatsOverview getStatsOverview() throws IOException, JSONException, ApiException {
+            JSONObject response = request("GET", "/api/stats/overview", null);
+            JSONObject data = response.getJSONObject("data");
+            return new StatsOverview(
+                    data.optInt("notebook_count"),
+                    data.optInt("mistake_count"),
+                    data.optInt("review_count_total"),
+                    data.optInt("mistake_count_total"),
+                    data.optInt("high_risk_count"),
+                    data.optDouble("average_forgetting_probability"),
+                    data.optInt("average_mastery"),
+                    data.optInt("today_review_count"),
+                    data.optInt("week_new_mistake_count"),
+                    data.optInt("week_review_count")
             );
         }
 
@@ -2278,8 +2912,36 @@ public class MainActivity extends ComponentActivity {
             return recommendations;
         }
 
-        List<Mistake> getMistakes(int notebookId) throws IOException, JSONException, ApiException {
-            JSONObject response = request("GET", "/api/notebooks/" + notebookId + "/mistakes", null);
+        List<Mistake> getMistakes(
+                int notebookId,
+                String keyword,
+                String sort,
+                String minForgetting
+        ) throws IOException, JSONException, ApiException {
+            StringBuilder path = new StringBuilder("/api/notebooks/")
+                    .append(notebookId)
+                    .append("/mistakes");
+            List<String> queryParts = new ArrayList<>();
+            if (keyword != null && !keyword.trim().isEmpty()) {
+                queryParts.add("keyword=" + encodeQuery(keyword.trim()));
+            }
+            if (sort != null && !sort.trim().isEmpty()) {
+                queryParts.add("sort=" + encodeQuery(sort.trim()));
+            }
+            if (minForgetting != null && !minForgetting.trim().isEmpty()) {
+                queryParts.add("min_forgetting=" + encodeQuery(minForgetting.trim()));
+            }
+            if (!queryParts.isEmpty()) {
+                path.append("?");
+                for (int index = 0; index < queryParts.size(); index++) {
+                    if (index > 0) {
+                        path.append("&");
+                    }
+                    path.append(queryParts.get(index));
+                }
+            }
+
+            JSONObject response = request("GET", path.toString(), null);
             JSONArray data = response.getJSONArray("data");
             List<Mistake> mistakes = new ArrayList<>();
             for (int index = 0; index < data.length(); index++) {
@@ -2355,6 +3017,18 @@ public class MainActivity extends ComponentActivity {
             );
         }
 
+        AiAnalysis getAiAnalysis(int mistakeId) throws IOException, JSONException, ApiException {
+            JSONObject response = request("GET", "/api/mistakes/" + mistakeId + "/ai-analysis", null);
+            JSONObject data = response.getJSONObject("data");
+            return new AiAnalysis(
+                    data.optInt("mistake_id", mistakeId),
+                    data.optString("analysis", ""),
+                    readStringList(data, "possible_reasons"),
+                    readStringList(data, "study_suggestions"),
+                    data.optString("review_priority", "")
+            );
+        }
+
         Bitmap loadBitmap(String rawUrl) throws IOException {
             HttpURLConnection connection = (HttpURLConnection) new URL(normalizeAssetUrl(rawUrl)).openConnection();
             connection.setConnectTimeout(15000);
@@ -2388,6 +3062,10 @@ public class MainActivity extends ComponentActivity {
             return API_BASE_URL + "/" + value;
         }
 
+        private String encodeQuery(String value) throws IOException {
+            return URLEncoder.encode(value, "UTF-8");
+        }
+
         private int readOptionalInt(JSONObject item, String key) {
             if (!hasValue(item, key)) {
                 return -1;
@@ -2397,6 +3075,21 @@ public class MainActivity extends ComponentActivity {
 
         private boolean hasValue(JSONObject item, String key) {
             return item.has(key) && !item.isNull(key);
+        }
+
+        private List<String> readStringList(JSONObject item, String key) throws JSONException {
+            List<String> values = new ArrayList<>();
+            JSONArray array = item.optJSONArray(key);
+            if (array == null) {
+                return values;
+            }
+            for (int index = 0; index < array.length(); index++) {
+                String value = array.optString(index, "").trim();
+                if (!value.isEmpty()) {
+                    values.add(value);
+                }
+            }
+            return values;
         }
 
         private JSONObject request(String method, String path, JSONObject body)
@@ -2537,6 +3230,10 @@ public class MainActivity extends ComponentActivity {
             if (!cookiePairs.isEmpty()) {
                 preferences.edit().putString(PREF_COOKIE, joinCookies(cookiePairs)).apply();
             }
+        }
+
+        void logoutClearSession() {
+            preferences.edit().remove(PREF_COOKIE).apply();
         }
 
         private String joinCookies(List<String> cookiePairs) {

@@ -9,6 +9,15 @@
   <div class="top-actions">
     <a href="{{ url_for('mistake.mistake_list', notebook_id=mistake.notebook_id) }}" class="btn-link btn-secondary">返回错题列表</a>
     <a href="{{ url_for('mistake.new_mistake', notebook_id=mistake.notebook_id) }}" class="btn-link">继续添加错题</a>
+    <a href="{{ url_for('mistake.edit_mistake', mistake_id=mistake.id) }}" class="btn-link btn-secondary">编辑错题</a>
+    <form
+      method="post"
+      action="{{ url_for('mistake.delete_mistake_route', mistake_id=mistake.id) }}"
+      class="inline-form"
+      onsubmit="return confirm('确定要删除这道错题吗？');"
+    >
+      <button type="submit" class="btn-danger">删除错题</button>
+    </form>
   </div>
 
   <div class="surface-card">
@@ -58,6 +67,19 @@
       </form>
     </div>
 
+    <form
+      method="post"
+      action="{{ url_for('mistake.upload_mistake_image', mistake_id=mistake.id) }}"
+      enctype="multipart/form-data"
+      class="upload-form"
+    >
+      <div class="field">
+        <label for="image">上传 / 替换图片</label>
+        <input id="image" name="image" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/*" />
+      </div>
+      <button type="submit" class="btn-secondary">上传图片</button>
+    </form>
+
     {% if mistake.image_path %}
       <div class="mistake-image-block">
         <div class="result-advice-title">错题图片</div>
@@ -86,6 +108,46 @@
 
     <div class="mistake-detail-body">
       {{ mistake.content }}
+    </div>
+  </div>
+
+  <div class="surface-card">
+    <div class="section-head">
+      <div>
+        <div class="section-kicker">AI Analysis</div>
+        <h2>AI 错因分析</h2>
+      </div>
+      <span class="mini-tag">
+        {% if ai_analysis.review_priority == 'high' %}
+          高优先级
+        {% elif ai_analysis.review_priority == 'medium' %}
+          中优先级
+        {% else %}
+          低优先级
+        {% endif %}
+      </span>
+    </div>
+
+    <div class="result-advice-text">{{ ai_analysis.analysis }}</div>
+
+    <div class="analysis-grid">
+      <div>
+        <div class="result-advice-title">可能原因</div>
+        <ul class="analysis-list">
+          {% for reason in ai_analysis.possible_reasons %}
+            <li>{{ reason }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div>
+        <div class="result-advice-title">学习建议</div>
+        <ul class="analysis-list">
+          {% for suggestion in ai_analysis.study_suggestions %}
+            <li>{{ suggestion }}</li>
+          {% endfor %}
+        </ul>
+      </div>
     </div>
   </div>
 

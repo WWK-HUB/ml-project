@@ -12,6 +12,42 @@
     <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
   </div>
 
+  <form method="get" class="filter-form">
+    <div class="filter-field">
+      <label for="keyword">搜索题目或解析</label>
+      <input
+        id="keyword"
+        name="keyword"
+        type="text"
+        value="{{ keyword }}"
+        placeholder="输入关键词"
+      />
+    </div>
+
+    <div class="filter-field">
+      <label for="sort">排序</label>
+      <select id="sort" name="sort">
+        {% for value, label in sort_options %}
+          <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="filter-field">
+      <label for="min_forgetting">遗忘概率</label>
+      <select id="min_forgetting" name="min_forgetting">
+        {% for value, label in forgetting_filter_options %}
+          <option value="{{ value }}" {% if min_forgetting == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="filter-actions">
+      <button type="submit">搜索 / 筛选</button>
+      <a href="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" class="btn-link btn-secondary">重置</a>
+    </div>
+  </form>
+
   {% if mistakes %}
     <ul class="list">
       {% for mistake in mistakes %}
@@ -25,6 +61,8 @@
                 查看详情
               </a>
             </div>
+
+            <div class="recommend-content">{{ mistake.content[:120] }}{% if mistake.content|length > 120 %}...{% endif %}</div>
 
             <div class="list-meta">
               创建时间：{{ mistake.created_at }}
@@ -51,6 +89,8 @@
             </div>
 
             <div class="feedback-actions">
+              <a href="{{ url_for('mistake.edit_mistake', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">编辑</a>
+
               <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
                 <input type="hidden" name="feedback" value="correct" />
                 <input type="hidden" name="next" value="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" />
@@ -62,12 +102,26 @@
                 <input type="hidden" name="next" value="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" />
                 <button type="submit" class="btn-small btn-secondary">这次又做错了</button>
               </form>
+
+              <form
+                method="post"
+                action="{{ url_for('mistake.delete_mistake_route', mistake_id=mistake.id) }}"
+                onsubmit="return confirm('确定要删除这道错题吗？');"
+              >
+                <button type="submit" class="btn-small btn-danger">删除</button>
+              </form>
             </div>
           </div>
         </li>
       {% endfor %}
     </ul>
   {% else %}
-    <p class="sub">这个错题本里还没有内容，可以先添加最近做错的题目。</p>
+    <p class="sub">
+      {% if has_filters %}
+        没有找到相关错题
+      {% else %}
+        这个错题本里还没有内容，可以先添加最近做错的题目。
+      {% endif %}
+    </p>
   {% endif %}
 {% endblock %}

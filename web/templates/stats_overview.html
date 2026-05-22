@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block title %}学习统计{% endblock %}
+
+{% block content %}
+  <h1>学习统计</h1>
+  <p class="sub">查看你的错题、复习次数和近期学习数据。App 端和网页端共用同一套统计接口。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
+    <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">查看错题本</a>
+  </div>
+
+  <div class="score-grid stats-grid">
+    <div class="score-card">
+      <span class="score-label">错题本数量</span>
+      <strong>{{ stats.notebook_count }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">错题总数</span>
+      <strong>{{ stats.mistake_count }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">累计复习次数</span>
+      <strong>{{ stats.review_count_total }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">累计错误次数</span>
+      <strong>{{ stats.mistake_count_total }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">高遗忘风险错题数</span>
+      <strong>{{ stats.high_risk_count }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">平均掌握度</span>
+      <strong>{{ stats.average_mastery }}%</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">今日复习次数</span>
+      <strong>{{ stats.today_review_count }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">本周新增错题数</span>
+      <strong>{{ stats.week_new_mistake_count }}</strong>
+    </div>
+    <div class="score-card">
+      <span class="score-label">本周复习次数</span>
+      <strong>{{ stats.week_review_count }}</strong>
+    </div>
+  </div>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}编辑错题{% endblock %}
+
+{% block content %}
+  <h1>编辑错题</h1>
+  <p class="sub">修改题目和解析后，网页端和 App 端都会读取最新内容。</p>
+
+  {% if error %}
+    <div class="error">{{ error }}</div>
+  {% endif %}
+
+  <form method="post">
+    <div class="field">
+      <label for="title">错题标题</label>
+      <input
+        id="title"
+        name="title"
+        type="text"
+        value="{{ title }}"
+        placeholder="例如：二次函数最值题"
+      />
+    </div>
+
+    <div class="field">
+      <label for="content">详细内容</label>
+      <textarea
+        id="content"
+        name="content"
+        rows="6"
+        placeholder="例如：题目描述、自己的思路、错误原因、正确解法、复盘结论等"
+      >{{ content }}</textarea>
+    </div>
+
+    <button type="submit">保存修改</button>
+  </form>
+
+  <div class="footer-links">
+    <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}">返回错题详情</a>
+    <a href="{{ url_for('mistake.mistake_list', notebook_id=mistake.notebook_id) }}">返回错题列表</a>
+    <a href="{{ url_for('main.hello') }}">返回首页</a>
+  </div>
+{% endblock %}

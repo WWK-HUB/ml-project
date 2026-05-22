@@ -17,10 +17,24 @@
         <li class="list-item">
           <div class="list-main">
             <div><strong>{{ notebook.name }}</strong></div>
-            <div class="list-meta">ID: {{ notebook.id }}</div>
+            <div class="list-meta">
+              ID: {{ notebook.id }}
+              · 掌握度：{{ notebook.mastery }}%
+              · 错题数：{{ notebook.mistake_count }}
+              · 平均遗忘率：{{ notebook.average_forgetting_probability }}%
+            </div>
           </div>
           <div class="list-actions">
             <a href="{{ url_for('mistake.mistake_list', notebook_id=notebook.id) }}" class="btn-link btn-secondary">查看错题</a>
+            <a href="{{ url_for('mistake.edit_notebook', notebook_id=notebook.id) }}" class="btn-link btn-secondary">编辑</a>
+            <form
+              method="post"
+              action="{{ url_for('mistake.delete_notebook_route', notebook_id=notebook.id) }}"
+              class="inline-form"
+              onsubmit="return confirm('确定要删除这个错题本吗？其中的错题也会被删除。');"
+            >
+              <button type="submit" class="btn-danger">删除</button>
+            </form>
           </div>
         </li>
       {% endfor %}

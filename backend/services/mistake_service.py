@@ -1,11 +1,21 @@
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from backend.config import DB_PATH
 from backend.models.mistake import Mistake
 from backend.models.notebook import Notebook
 from backend.models.review_history import ReviewHistory
+from backend.services.memory_service import calculate_forgetting_probability
+
+
+MISTAKE_SORTS = {
+    "newest",
+    "oldest",
+    "forgetting_desc",
+    "mistake_desc",
+    "review_asc",
+}
 
 
 def get_connection() -> sqlite3.Connection:
@@ -54,6 +64,19 @@ def _row_to_review_history(row: sqlite3.Row) -> ReviewHistory:
         review_time=datetime.fromisoformat(row["review_time"]),
         result=row["result"],
     )
+
+
+def _forgetting_probability(mistake: Mistake) -> float:
+    try:
+        return float(
+            calculate_forgetting_probability(
+                last_review_time=mistake.last_review_time,
+                review_count=mistake.review_count,
+                created_at=mistake.created_at,
+            )
+        )
+    except Exception:
+        return 0.0
 
 
 def init_db() -> None:
@@ -131,6 +154,110 @@ def list_notebooks(user_id: int) -> List[Notebook]:
         )
         rows = cur.fetchall()
         return [_row_to_notebook(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_stats_overview(user_id: int) -> dict:
+    now = datetime.utcnow()
+    today_start = datetime(now.year, now.month, now.day)
+    week_start = today_start - timedelta(days=today_start.weekday())
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) AS count FROM notebook WHERE user_id = ?", (user_id,))
+        notebook_count = int(cur.fetchone()["count"])
+
+        cur.execute(
+            """
+            SELECT m.id,
+                   m.notebook_id,
+                   m.title,
+                   m.content,
+                   m.image_path,
+                   m.created_at,
+                   m.error_count,
+                   m.review_count,
+                   m.last_review_time
+            FROM mistake AS m
+            JOIN notebook AS n
+              ON n.id = m.notebook_id
+            WHERE n.user_id = ?
+            """,
+            (user_id,),
+        )
+        mistakes = [_row_to_mistake(row) for row in cur.fetchall()]
+
+        review_count_total = sum(mistake.review_count for mistake in mistakes)
+        mistake_count_total = sum(mistake.error_count for mistake in mistakes)
+        probabilities = [_forgetting_probability(mistake) for mistake in mistakes]
+        average_forgetting_probability = (
+            sum(probabilities) / len(probabilities)
+            if probabilities
+            else 0.0
+        )
+        high_risk_count = sum(1 for probability in probabilities if probability >= 0.6)
+        average_mastery = max(
+            0,
+            min(100, int(round(100 - average_forgetting_probability * 100))),
+        )
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM review_history AS rh
+            JOIN mistake AS m
+              ON m.id = rh.mistake_id
+            JOIN notebook AS n
+              ON n.id = m.notebook_id
+            WHERE n.user_id = ?
+              AND rh.review_time >= ?
+            """,
+            (user_id, today_start.isoformat()),
+        )
+        today_review_count = int(cur.fetchone()["count"])
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM review_history AS rh
+            JOIN mistake AS m
+              ON m.id = rh.mistake_id
+            JOIN notebook AS n
+              ON n.id = m.notebook_id
+            WHERE n.user_id = ?
+              AND rh.review_time >= ?
+            """,
+            (user_id, week_start.isoformat()),
+        )
+        week_review_count = int(cur.fetchone()["count"])
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM mistake AS m
+            JOIN notebook AS n
+              ON n.id = m.notebook_id
+            WHERE n.user_id = ?
+              AND m.created_at >= ?
+            """,
+            (user_id, week_start.isoformat()),
+        )
+        week_new_mistake_count = int(cur.fetchone()["count"])
+
+        return {
+            "notebook_count": notebook_count,
+            "mistake_count": len(mistakes),
+            "review_count_total": review_count_total,
+            "mistake_count_total": mistake_count_total,
+            "high_risk_count": high_risk_count,
+            "average_forgetting_probability": round(average_forgetting_probability, 4),
+            "average_mastery": average_mastery,
+            "today_review_count": today_review_count,
+            "week_new_mistake_count": week_new_mistake_count,
+            "week_review_count": week_review_count,
+        }
     finally:
         conn.close()
 
@@ -258,12 +385,42 @@ def create_mistake(
         conn.close()
 
 
-def list_mistakes_by_notebook(notebook_id: int, user_id: int) -> List[Mistake]:
+def list_mistakes_by_notebook(
+    notebook_id: int,
+    user_id: int,
+    keyword: Optional[str] = None,
+    sort: str = "newest",
+    min_forgetting: Optional[float] = None,
+) -> List[Mistake]:
+    if sort not in MISTAKE_SORTS:
+        raise ValueError("不支持的排序方式")
+
+    order_by = {
+        "newest": "m.created_at DESC, m.id DESC",
+        "oldest": "m.created_at ASC, m.id ASC",
+        "mistake_desc": "m.error_count DESC, m.created_at DESC, m.id DESC",
+        "review_asc": "m.review_count ASC, m.created_at DESC, m.id DESC",
+        "forgetting_desc": "m.created_at DESC, m.id DESC",
+    }[sort]
+
+    keyword = (keyword or "").strip()
+    params = [notebook_id, user_id]
+    keyword_clause = ""
+    if keyword:
+        keyword_clause = """
+              AND (
+                  m.title LIKE ?
+                  OR m.content LIKE ?
+              )
+        """
+        keyword_pattern = f"%{keyword}%"
+        params.extend([keyword_pattern, keyword_pattern])
+
     conn = get_connection()
     try:
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT m.id,
                    m.notebook_id,
                    m.title,
@@ -278,12 +435,22 @@ def list_mistakes_by_notebook(notebook_id: int, user_id: int) -> List[Mistake]:
               ON n.id = m.notebook_id
             WHERE m.notebook_id = ?
               AND n.user_id = ?
-            ORDER BY m.id DESC
+            {keyword_clause}
+            ORDER BY {order_by}
             """,
-            (notebook_id, user_id),
+            params,
         )
         rows = cur.fetchall()
-        return [_row_to_mistake(row) for row in rows]
+        mistakes = [_row_to_mistake(row) for row in rows]
+        if min_forgetting is not None:
+            mistakes = [
+                mistake
+                for mistake in mistakes
+                if _forgetting_probability(mistake) >= min_forgetting
+            ]
+        if sort == "forgetting_desc":
+            mistakes.sort(key=_forgetting_probability, reverse=True)
+        return mistakes
     finally:
         conn.close()
 

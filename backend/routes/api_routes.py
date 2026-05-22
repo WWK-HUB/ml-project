@@ -6,14 +6,17 @@ from flask import Blueprint, current_app, jsonify, request, session, url_for
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
+from backend.services.analysis_service import generate_rule_based_ai_analysis
 from backend.services.memory_service import calculate_forgetting_probability
 from backend.services.mistake_service import (
+    MISTAKE_SORTS,
     create_mistake as create_mistake_service,
     create_notebook as create_notebook_service,
     delete_notebook as delete_notebook_service,
     delete_mistake as delete_mistake_service,
     get_mistake_by_id,
     get_notebook_by_id,
+    get_stats_overview,
     list_mistakes_by_notebook,
     list_notebooks,
     record_review_feedback,
@@ -103,6 +106,25 @@ def _serialize_mistake(mistake):
         "last_review_time": _format_datetime(mistake.last_review_time),
         "forgetting_probability": forgetting_probability,
     }
+
+
+def _parse_min_forgetting(raw_value):
+    if raw_value is None or raw_value.strip() == "":
+        return None, None
+
+    try:
+        value = float(raw_value)
+    except ValueError:
+        return None, "min_forgetting 必须是数字"
+
+    if value < 0:
+        return None, "min_forgetting 不能小于 0"
+    if value > 1:
+        if value <= 100:
+            value = value / 100.0
+        else:
+            return None, "min_forgetting 不能大于 100"
+    return value, None
 
 
 def _calculate_forgetting_probability(mistake) -> float:
@@ -373,7 +395,22 @@ def mistake_list(current_user, notebook_id: int):
     if notebook is None:
         return _error("错题本不存在或无权访问", 404)
 
-    mistakes = list_mistakes_by_notebook(notebook_id, current_user.id)
+    keyword = request.args.get("keyword", "").strip()
+    sort = request.args.get("sort", "newest").strip() or "newest"
+    if sort not in MISTAKE_SORTS:
+        return _error("不支持的排序方式", 400)
+
+    min_forgetting, parse_error = _parse_min_forgetting(request.args.get("min_forgetting"))
+    if parse_error:
+        return _error(parse_error, 400)
+
+    mistakes = list_mistakes_by_notebook(
+        notebook_id,
+        current_user.id,
+        keyword=keyword,
+        sort=sort,
+        min_forgetting=min_forgetting,
+    )
     return _success([_serialize_mistake(mistake) for mistake in mistakes])
 
 
@@ -421,6 +458,28 @@ def mistake_detail(current_user, mistake_id: int):
     if mistake is None:
         return _error("错题不存在或无权访问", 404)
     return _success(_serialize_mistake(mistake))
+
+
+@api_bp.get("/mistakes/<int:mistake_id>/ai-analysis")
+@api_login_required
+def mistake_ai_analysis(current_user, mistake_id: int):
+    mistake = get_mistake_by_id(mistake_id, current_user.id)
+    if mistake is None:
+        return _error("错题不存在或无权访问", 404)
+
+    try:
+        forgetting_probability = _calculate_forgetting_probability(mistake)
+    except Exception as exc:
+        current_app.logger.warning("Failed to calculate forgetting probability: %s", exc)
+        forgetting_probability = 0.0
+
+    analysis = generate_rule_based_ai_analysis(mistake, forgetting_probability)
+    return _success(
+        {
+            "mistake_id": mistake.id,
+            **analysis,
+        }
+    )
 
 
 @api_bp.put("/mistakes/<int:mistake_id>")
@@ -507,6 +566,12 @@ def review_recommendations(current_user):
     limit = min(limit, 100)
     recommendations = get_today_recommendations(current_user.id, limit=limit)
     return _success([_serialize_recommendation(item) for item in recommendations])
+
+
+@api_bp.get("/stats/overview")
+@api_login_required
+def stats_overview(current_user):
+    return _success(get_stats_overview(current_user.id))
 
 
 @api_bp.post("/mistakes/<int:mistake_id>/review")
