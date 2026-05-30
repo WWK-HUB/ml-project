@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}重点题{% endblock %}
+
+{% block content %}
+  <h1>重点题</h1>
+  <p class="sub">集中查看已收藏的错题，适合考前单独复习。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.profile') }}" class="btn-link btn-secondary">返回我的</a>
+    <a href="{{ url_for('mistake.review_cards') }}" class="btn-link">刷题卡片</a>
+  </div>
+
+  {% if mistakes %}
+    <ul class="list">
+      {% for mistake in mistakes %}
+        <li class="list-item">
+          <div class="list-main list-main-wide">
+            <div class="list-title-row">
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="mistake-title-link">
+                {{ mistake.title }}
+              </a>
+              <span class="badge badge-favorite">重点题</span>
+            </div>
+
+            <div class="recommend-content">{{ mistake.content[:120] }}{% if mistake.content|length > 120 %}...{% endif %}</div>
+
+            <div class="list-meta">
+              错误次数：{{ mistake.error_count }}
+              · 复习次数：{{ mistake.review_count }}
+              · 最后复习时间：{{ mistake.last_review_time or '尚未复习' }}
+            </div>
+
+            <div class="feedback-actions">
+              <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">查看详情</a>
+              <form method="post" action="{{ url_for('mistake.favorite_mistake_route', mistake_id=mistake.id) }}">
+                <input type="hidden" name="action" value="remove" />
+                <input type="hidden" name="next" value="{{ url_for('mistake.favorite_mistakes') }}" />
+                <button type="submit" class="btn-small btn-secondary">取消重点</button>
+              </form>
+            </div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="sub">还没有收藏重点题。</p>
+  {% endif %}
+{% endblock %}

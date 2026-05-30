@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from flask import (
@@ -28,21 +29,28 @@ from backend.services.mistake_service import (
     create_mistake,
     create_notebook,
     delete_mistake,
+    delete_mistake_image,
     delete_notebook,
+    get_difficulty_label,
+    get_learning_streak_days,
     get_latest_review_result,
     get_mistake_by_id,
     get_notebook_by_id,
     get_stats_overview,
+    list_favorite_mistakes,
+    list_mistake_images,
     list_mistakes_by_notebook,
     list_notebooks,
     list_review_history_by_mistake,
     mark_mistake_reviewed,
     record_review_feedback,
+    set_mistake_favorite,
     update_mistake,
     update_mistake_image,
     update_notebook,
 )
 from backend.services.recommend_service import get_today_recommendations
+from backend.services.user_service import get_user_by_id
 
 
 mistake_bp = Blueprint("mistake", __name__)
@@ -59,6 +67,11 @@ FORGETTING_FILTER_OPTIONS = [
     ("0.5", "遗忘概率 ≥ 50%"),
     ("0.7", "遗忘概率 ≥ 70%"),
     ("0.9", "遗忘概率 ≥ 90%"),
+]
+DIFFICULTY_OPTIONS = [
+    ("easy", "简单"),
+    ("normal", "一般"),
+    ("hard", "困难"),
 ]
 
 
@@ -86,8 +99,30 @@ def _save_uploaded_image(uploaded_file) -> str:
     return f"uploads/{filename}"
 
 
+def _uploaded_image_files():
+    files = []
+    for field_name in ("image", "images"):
+        files.extend(request.files.getlist(field_name))
+    return [file for file in files if file is not None and file.filename]
+
+
+def _validate_uploaded_image_files(uploaded_files):
+    for uploaded_file in uploaded_files:
+        original_name = secure_filename(uploaded_file.filename or "")
+        extension = Path(original_name).suffix.lower()
+        if extension not in ALLOWED_IMAGE_EXTENSIONS:
+            raise ValueError("仅支持 png、jpg、jpeg、gif、webp 图片格式")
+
+
 def _safe_next_url(default_url: str) -> str:
     next_url = (request.form.get("next") or request.args.get("next") or "").strip()
+    if not next_url or next_url.startswith("//"):
+        return default_url
+
+    parsed = urlparse(next_url)
+    if parsed.scheme or parsed.netloc:
+        return default_url
+
     if next_url.startswith("/"):
         return next_url
     return default_url
@@ -115,11 +150,15 @@ def _parse_min_forgetting(raw_value: str | None) -> tuple[float | None, str, str
 
 
 def _build_mistake_metrics(mistake, latest_review_result: str | None) -> dict:
-    forgetting_probability = calculate_forgetting_probability(
-        last_review_time=mistake.last_review_time,
-        review_count=mistake.review_count,
-        created_at=mistake.created_at,
-    )
+    try:
+        forgetting_probability = calculate_forgetting_probability(
+            last_review_time=mistake.last_review_time,
+            review_count=mistake.review_count,
+            created_at=mistake.created_at,
+        )
+    except Exception as exc:
+        current_app.logger.warning("Failed to calculate forgetting probability: %s", exc)
+        forgetting_probability = 0.0
     analysis_input = {
         "review_count": mistake.review_count,
         "error_count": mistake.error_count,
@@ -153,24 +192,36 @@ def _enrich_mistake(mistake, user_id: int) -> dict:
         "title": mistake.title,
         "content": mistake.content,
         "image_path": mistake.image_path,
+        "images": list_mistake_images(mistake.id, user_id),
+        "chapter": mistake.chapter,
+        "knowledge_point": mistake.knowledge_point,
+        "error_tags": mistake.error_tags,
+        "difficulty": mistake.difficulty,
+        "difficulty_label": get_difficulty_label(mistake.difficulty),
         "created_at": mistake.created_at,
         "error_count": mistake.error_count,
         "review_count": mistake.review_count,
         "last_review_time": mistake.last_review_time,
+        "is_favorite": mistake.is_favorite,
         **metrics,
     }
 
 
 def _notebook_mastery(notebook, user_id: int) -> dict:
     mistakes = list_mistakes_by_notebook(notebook.id, user_id)
-    probabilities = [
-        calculate_forgetting_probability(
-            last_review_time=mistake.last_review_time,
-            review_count=mistake.review_count,
-            created_at=mistake.created_at,
-        )
-        for mistake in mistakes
-    ]
+    probabilities = []
+    for mistake in mistakes:
+        try:
+            probabilities.append(
+                calculate_forgetting_probability(
+                    last_review_time=mistake.last_review_time,
+                    review_count=mistake.review_count,
+                    created_at=mistake.created_at,
+                )
+            )
+        except Exception as exc:
+            current_app.logger.warning("Failed to calculate forgetting probability: %s", exc)
+            probabilities.append(0.0)
     average_probability = sum(probabilities) / len(probabilities) if probabilities else 0.0
     mastery = max(0, min(100, int(round(100 - average_probability * 100))))
     return {
@@ -193,6 +244,41 @@ def notebook_list():
         for notebook in list_notebooks(user_id)
     ]
     return render_template("notebooks.html", notebooks=notebooks)
+
+
+@mistake_bp.route("/profile", methods=["GET"])
+@login_required
+def profile():
+    user_id = _current_user_id()
+    user = get_user_by_id(user_id)
+    stats = get_stats_overview(user_id)
+    recommendations = get_today_recommendations(user_id, limit=20)
+    favorite_mistakes = [
+        _enrich_mistake(mistake, user_id)
+        for mistake in list_favorite_mistakes(user_id, limit=6)
+    ]
+    profile_stats = {
+        **stats,
+        "streak_days": get_learning_streak_days(user_id),
+        "today_task_count": len(recommendations),
+    }
+    return render_template(
+        "profile.html",
+        user=user,
+        stats=profile_stats,
+        favorite_mistakes=favorite_mistakes,
+    )
+
+
+@mistake_bp.route("/favorites", methods=["GET"])
+@login_required
+def favorite_mistakes():
+    user_id = _current_user_id()
+    mistakes = [
+        _enrich_mistake(mistake, user_id)
+        for mistake in list_favorite_mistakes(user_id)
+    ]
+    return render_template("favorites.html", mistakes=mistakes)
 
 
 @mistake_bp.route("/notebooks/new", methods=["GET", "POST"])
@@ -300,6 +386,7 @@ def mistake_detail(mistake_id: int):
     latest_review_result = get_latest_review_result(mistake_id, user_id)
     metrics = _build_mistake_metrics(mistake, latest_review_result)
     review_histories = list_review_history_by_mistake(mistake_id, user_id)
+    images = list_mistake_images(mistake_id, user_id)
     ai_analysis = generate_rule_based_ai_analysis(
         mistake,
         metrics["forgetting_probability_raw"],
@@ -308,8 +395,10 @@ def mistake_detail(mistake_id: int):
     return render_template(
         "mistake_detail.html",
         mistake=mistake,
+        images=images,
         review_histories=review_histories,
         ai_analysis=ai_analysis,
+        difficulty_label=get_difficulty_label(mistake.difficulty),
         **metrics,
     )
 
@@ -325,21 +414,49 @@ def edit_mistake(mistake_id: int):
     error = None
     title = mistake.title
     content = mistake.content
+    chapter = mistake.chapter
+    knowledge_point = mistake.knowledge_point
+    error_tags = mistake.error_tags
+    difficulty = mistake.difficulty
     if request.method == "POST":
         title = (request.form.get("title") or "").strip()
         content = (request.form.get("content") or "").strip()
+        chapter = (request.form.get("chapter") or "").strip()
+        knowledge_point = (request.form.get("knowledge_point") or "").strip()
+        error_tags = (request.form.get("error_tags") or "").strip()
+        difficulty = (request.form.get("difficulty") or "normal").strip()
 
         if not title:
             error = "标题不能为空"
         elif not content:
             error = "详细内容不能为空"
-        elif not update_mistake(mistake_id, user_id, title, content):
+        elif not update_mistake(
+            mistake_id,
+            user_id,
+            title,
+            content,
+            chapter=chapter,
+            knowledge_point=knowledge_point,
+            error_tags=error_tags,
+            difficulty=difficulty,
+        ):
             abort(404)
         else:
             flash("错题已更新", "success")
             return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
 
-    return render_template("mistake_edit.html", mistake=mistake, title=title, content=content, error=error)
+    return render_template(
+        "mistake_edit.html",
+        mistake=mistake,
+        title=title,
+        content=content,
+        chapter=chapter,
+        knowledge_point=knowledge_point,
+        error_tags=error_tags,
+        difficulty=difficulty,
+        difficulty_options=DIFFICULTY_OPTIONS,
+        error=error,
+    )
 
 
 @mistake_bp.route("/mistakes/<int:mistake_id>/delete", methods=["POST"])
@@ -358,6 +475,23 @@ def delete_mistake_route(mistake_id: int):
     return redirect(url_for("mistake.mistake_list", notebook_id=notebook_id))
 
 
+@mistake_bp.route("/mistakes/<int:mistake_id>/favorite", methods=["POST"])
+@login_required
+def favorite_mistake_route(mistake_id: int):
+    user_id = _current_user_id()
+    mistake = get_mistake_by_id(mistake_id, user_id)
+    if mistake is None:
+        abort(404)
+
+    action = (request.form.get("action") or "").strip().lower()
+    is_favorite = action != "remove"
+    if not set_mistake_favorite(mistake_id, user_id, is_favorite):
+        abort(404)
+
+    flash("已加入重点题" if is_favorite else "已取消重点题", "success")
+    return redirect(_safe_next_url(url_for("mistake.mistake_detail", mistake_id=mistake_id)))
+
+
 @mistake_bp.route("/mistakes/<int:mistake_id>/image", methods=["POST"])
 @login_required
 def upload_mistake_image(mistake_id: int):
@@ -366,22 +500,37 @@ def upload_mistake_image(mistake_id: int):
     if mistake is None:
         abort(404)
 
-    uploaded_file = request.files.get("image")
-    if uploaded_file is None or not uploaded_file.filename:
+    uploaded_files = _uploaded_image_files()
+    if not uploaded_files:
         flash("请选择要上传的图片", "info")
         return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
 
     try:
-        image_path = _save_uploaded_image(uploaded_file)
+        _validate_uploaded_image_files(uploaded_files)
     except ValueError as exc:
         flash(str(exc), "info")
         return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
 
-    if not update_mistake_image(mistake_id, user_id, image_path):
+    uploaded_count = 0
+    for uploaded_file in uploaded_files:
+        image_path = _save_uploaded_image(uploaded_file)
+        if not update_mistake_image(mistake_id, user_id, image_path):
+            abort(404)
+        uploaded_count += 1
+
+    flash(f"已上传 {uploaded_count} 张图片", "success")
+    return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
+
+
+@mistake_bp.route("/mistake-images/<int:image_id>/delete", methods=["POST"])
+@login_required
+def delete_mistake_image_route(image_id: int):
+    next_url = _safe_next_url(url_for("mistake.notebook_list"))
+    if not delete_mistake_image(image_id, _current_user_id()):
         abort(404)
 
-    flash("图片已上传", "success")
-    return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
+    flash("图片已删除", "success")
+    return redirect(next_url)
 
 
 @mistake_bp.route("/mistakes/<int:mistake_id>/feedback", methods=["POST"])
@@ -423,30 +572,54 @@ def new_mistake(notebook_id: int):
     error = None
     title = ""
     content = ""
+    chapter = ""
+    knowledge_point = ""
+    error_tags = ""
+    difficulty = "normal"
 
     if request.method == "POST":
         title = (request.form.get("title") or "").strip()
         content = (request.form.get("content") or "").strip()
-        uploaded_file = request.files.get("image")
-        image_path = None
+        chapter = (request.form.get("chapter") or "").strip()
+        knowledge_point = (request.form.get("knowledge_point") or "").strip()
+        error_tags = (request.form.get("error_tags") or "").strip()
+        difficulty = (request.form.get("difficulty") or "normal").strip()
+        uploaded_files = _uploaded_image_files()
+        image_paths = []
 
         if not title:
             error = "标题不能为空"
         elif not content:
             error = "详细内容不能为空"
         else:
-            if uploaded_file and uploaded_file.filename:
-                try:
-                    image_path = _save_uploaded_image(uploaded_file)
-                except ValueError as exc:
-                    error = str(exc)
+            try:
+                _validate_uploaded_image_files(uploaded_files)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                for uploaded_file in uploaded_files:
+                    image_paths.append(_save_uploaded_image(uploaded_file))
 
         if error is None:
             try:
-                create_mistake(notebook_id, user_id, title, content, image_path=image_path)
+                mistake_id = create_mistake(
+                    notebook_id,
+                    user_id,
+                    title,
+                    content,
+                    image_path=image_paths[0] if image_paths else None,
+                    chapter=chapter,
+                    knowledge_point=knowledge_point,
+                    error_tags=error_tags,
+                    difficulty=difficulty,
+                )
             except ValueError:
                 abort(403)
-            return redirect(url_for("mistake.mistake_list", notebook_id=notebook_id))
+
+            for image_path in image_paths[1:]:
+                update_mistake_image(mistake_id, user_id, image_path)
+
+            return redirect(url_for("mistake.mistake_detail", mistake_id=mistake_id))
 
     return render_template(
         "mistake_new.html",
@@ -454,6 +627,11 @@ def new_mistake(notebook_id: int):
         error=error,
         title=title,
         content=content,
+        chapter=chapter,
+        knowledge_point=knowledge_point,
+        error_tags=error_tags,
+        difficulty=difficulty,
+        difficulty_options=DIFFICULTY_OPTIONS,
     )
 
 
@@ -462,6 +640,13 @@ def new_mistake(notebook_id: int):
 def review_recommendations():
     recommendations = get_today_recommendations(_current_user_id(), limit=10)
     return render_template("review_recommendations.html", recommendations=recommendations)
+
+
+@mistake_bp.route("/review/cards", methods=["GET"])
+@login_required
+def review_cards():
+    recommendations = get_today_recommendations(_current_user_id(), limit=20)
+    return render_template("review_cards.html", recommendations=recommendations)
 
 
 @mistake_bp.route("/stats", methods=["GET"])

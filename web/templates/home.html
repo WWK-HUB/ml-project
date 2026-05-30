@@ -13,6 +13,7 @@
       <a href="{{ url_for('main.hello') }}" class="btn-link">首页</a>
       <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">进入错题本</a>
       <a href="{{ url_for('mistake.review_recommendations') }}" class="btn-link btn-secondary">今日推荐复习</a>
+      <a href="{{ url_for('mistake.review_cards') }}" class="btn-link btn-secondary">刷题卡片</a>
       <a href="{{ url_for('mistake.stats_overview') }}" class="btn-link btn-secondary">学习统计</a>
     </div>
   </section>
@@ -51,6 +52,10 @@
                 · <span class="badge">{{ item.priority_label }}</span>
               </div>
 
+              {% if item.recommendation_reason %}
+                <div class="recommend-reason-line">推荐原因：{{ item.recommendation_reason }}</div>
+              {% endif %}
+
               <div class="score-grid score-grid-compact">
                 <div class="score-card">
                   <span class="score-label">遗忘概率</span>
@@ -88,6 +93,7 @@
       <div class="quick-actions">
         <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link">查看错题本</a>
         <a href="{{ url_for('mistake.review_recommendations') }}" class="btn-link btn-secondary">今日推荐复习</a>
+        <a href="{{ url_for('mistake.review_cards') }}" class="btn-link btn-secondary">刷题卡片</a>
         <a href="{{ url_for('mistake.stats_overview') }}" class="btn-link btn-secondary">学习统计</a>
       </div>
     </div>

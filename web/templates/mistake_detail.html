@@ -10,6 +10,13 @@
     <a href="{{ url_for('mistake.mistake_list', notebook_id=mistake.notebook_id) }}" class="btn-link btn-secondary">返回错题列表</a>
     <a href="{{ url_for('mistake.new_mistake', notebook_id=mistake.notebook_id) }}" class="btn-link">继续添加错题</a>
     <a href="{{ url_for('mistake.edit_mistake', mistake_id=mistake.id) }}" class="btn-link btn-secondary">编辑错题</a>
+    <form method="post" action="{{ url_for('mistake.favorite_mistake_route', mistake_id=mistake.id) }}" class="inline-form">
+      <input type="hidden" name="action" value="{{ 'remove' if mistake.is_favorite else 'add' }}" />
+      <input type="hidden" name="next" value="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" />
+      <button type="submit" class="{{ 'btn-secondary' if mistake.is_favorite else '' }}">
+        {{ '取消重点' if mistake.is_favorite else '设为重点' }}
+      </button>
+    </form>
     <form
       method="post"
       action="{{ url_for('mistake.delete_mistake_route', mistake_id=mistake.id) }}"
@@ -26,7 +33,7 @@
         <div class="section-kicker">Mistake</div>
         <h2>{{ mistake.title }}</h2>
       </div>
-      <span class="mini-tag">ID {{ mistake.id }}</span>
+      <span class="mini-tag">{% if mistake.is_favorite %}重点题{% else %}ID {{ mistake.id }}{% endif %}</span>
     </div>
 
     <div class="list-meta" style="margin-top: 0;">
@@ -34,6 +41,13 @@
       · 错误次数：{{ mistake.error_count }}
       · 复习次数：{{ mistake.review_count }}
       · 最后复习时间：{{ mistake.last_review_time or '尚未复习' }}
+    </div>
+
+    <div class="meta-tags">
+      {% if mistake.chapter %}<span class="badge">章节：{{ mistake.chapter }}</span>{% endif %}
+      {% if mistake.knowledge_point %}<span class="badge">知识点：{{ mistake.knowledge_point }}</span>{% endif %}
+      {% if mistake.error_tags %}<span class="badge">错因：{{ mistake.error_tags }}</span>{% endif %}
+      <span class="badge">难度：{{ difficulty_label }}</span>
     </div>
 
     <div class="score-grid">
@@ -74,22 +88,42 @@
       class="upload-form"
     >
       <div class="field">
-        <label for="image">上传 / 替换图片</label>
-        <input id="image" name="image" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/*" />
+        <label for="image">上传图片（可多选）</label>
+        <input id="image" name="images" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/*" multiple />
       </div>
       <button type="submit" class="btn-secondary">上传图片</button>
     </form>
 
-    {% if mistake.image_path %}
+    {% if images %}
       <div class="mistake-image-block">
-        <div class="result-advice-title">错题图片</div>
-        <button type="button" class="mistake-image-trigger" id="open-image-modal" aria-label="查看大图">
-          <img
-            src="{{ url_for('static', filename=mistake.image_path) }}"
-            alt="{{ mistake.title }}"
-            class="mistake-image"
-          />
-        </button>
+        <div class="result-advice-title">错题图片（{{ images|length }} 张）</div>
+        {% for image in images %}
+          <div style="margin-bottom: 12px;">
+            <button
+              type="button"
+              class="mistake-image-trigger"
+              data-open-image-modal
+              data-image-src="{{ url_for('static', filename=image.image_path) }}"
+              aria-label="查看第 {{ loop.index }} 张大图"
+            >
+              <img
+                src="{{ url_for('static', filename=image.image_path) }}"
+                alt="{{ mistake.title }} - 图片 {{ loop.index }}"
+                class="mistake-image"
+              />
+            </button>
+            <form
+              method="post"
+              action="{{ url_for('mistake.delete_mistake_image_route', image_id=image.id) }}"
+              class="inline-form"
+              style="margin-top: 8px;"
+              onsubmit="return confirm('确定要删除这张图片吗？');"
+            >
+              <input type="hidden" name="next" value="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" />
+              <button type="submit" class="btn-danger">删除这张图片</button>
+            </form>
+          </div>
+        {% endfor %}
         <div class="hint" style="margin-top: 8px;">点击图片可放大查看</div>
       </div>
 
@@ -98,8 +132,9 @@
         <div class="image-modal-dialog" role="dialog" aria-modal="true" aria-label="错题大图预览">
           <button type="button" class="image-modal-close" id="close-image-modal" aria-label="关闭">×</button>
           <img
-            src="{{ url_for('static', filename=mistake.image_path) }}"
+            src=""
             alt="{{ mistake.title }}"
+            id="image-modal-image"
             class="image-modal-image"
           />
         </div>
@@ -175,19 +210,21 @@
 {% endblock %}
 
 {% block scripts %}
-  {% if mistake.image_path %}
+  {% if images %}
     <script>
       (function () {
         const modal = document.getElementById("image-modal");
-        const openButton = document.getElementById("open-image-modal");
+        const openButtons = document.querySelectorAll("[data-open-image-modal]");
         const closeButton = document.getElementById("close-image-modal");
+        const modalImage = document.getElementById("image-modal-image");
         const backdrop = modal?.querySelector("[data-close-image-modal]");
 
-        if (!modal || !openButton || !closeButton || !backdrop) {
+        if (!modal || !openButtons.length || !closeButton || !backdrop || !modalImage) {
           return;
         }
 
-        function openModal() {
+        function openModal(src) {
+          modalImage.src = src;
           modal.hidden = false;
           document.body.classList.add("modal-open");
         }
@@ -197,7 +234,11 @@
           document.body.classList.remove("modal-open");
         }
 
-        openButton.addEventListener("click", openModal);
+        openButtons.forEach(function (button) {
+          button.addEventListener("click", function () {
+            openModal(button.dataset.imageSrc);
+          });
+        });
         closeButton.addEventListener("click", closeModal);
         backdrop.addEventListener("click", closeModal);
 

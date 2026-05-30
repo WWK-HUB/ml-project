@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}我的{% endblock %}
+
+{% block content %}
+  <h1>我的</h1>
+  <p class="sub">查看账号资料、今日任务和重点题。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.review_recommendations') }}" class="btn-link">今日复习</a>
+    <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">错题本</a>
+    <a href="{{ url_for('mistake.favorite_mistakes') }}" class="btn-link btn-secondary">重点题</a>
+  </div>
+
+  <section class="surface-card profile-panel">
+    <div class="profile-avatar">{{ (user.username[:1] if user else current_username[:1])|upper }}</div>
+    <div>
+      <div class="section-kicker">Account</div>
+      <h2>{{ user.username if user else current_username }}</h2>
+      <p class="sub" style="margin-bottom: 0;">连续学习 {{ stats.streak_days }} 天 · 今日待复习 {{ stats.today_task_count }} 道</p>
+    </div>
+  </section>
+
+  <section class="score-grid">
+    <div class="score-card">
+      <span class="score-label">总复习进度</span>
+      <strong>{{ stats.total_review_progress }}%</strong>
+      <span class="score-note">已复习 {{ stats.reviewed_mistake_count }} / {{ stats.mistake_count }} 道</span>
+    </div>
+    <div class="score-card">
+      <span class="score-label">重点题</span>
+      <strong>{{ stats.favorite_count }}</strong>
+      <span class="score-note">收藏后可单独查看</span>
+    </div>
+    <div class="score-card">
+      <span class="score-label">今日已复习</span>
+      <strong>{{ stats.today_review_count }}</strong>
+      <span class="score-note">本周 {{ stats.week_review_count }} 次</span>
+    </div>
+  </section>
+
+  <section class="surface-card">
+    <div class="section-head">
+      <div>
+        <div class="section-kicker">Focus</div>
+        <h2>我的重点题</h2>
+      </div>
+      <a href="{{ url_for('mistake.favorite_mistakes') }}" class="btn-link btn-small btn-secondary">查看全部</a>
+    </div>
+
+    {% if favorite_mistakes %}
+      <ul class="list">
+        {% for mistake in favorite_mistakes %}
+          <li class="list-item">
+            <div class="list-main list-main-wide">
+              <div class="list-title-row">
+                <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="mistake-title-link">
+                  {{ mistake.title }}
+                </a>
+                <span class="badge badge-favorite">重点题</span>
+              </div>
+              <div class="list-meta">
+                错误次数：{{ mistake.error_count }} · 复习次数：{{ mistake.review_count }}
+              </div>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="sub" style="margin-bottom: 0;">还没有收藏重点题。</p>
+    {% endif %}
+  </section>
+{% endblock %}

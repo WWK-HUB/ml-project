@@ -7,6 +7,7 @@
   <p class="sub">根据遗忘概率、掌握度和错误次数推荐今天优先复习的错题。</p>
 
   <div class="top-actions">
+    <a href="{{ url_for('mistake.review_cards') }}" class="btn-link">刷题卡片</a>
     <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
     <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary">查看错题本</a>
   </div>
@@ -20,12 +21,26 @@
               <a href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}" class="mistake-title-link">
                 {{ item.title }}
               </a>
-              <a href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}" class="btn-link btn-small btn-secondary">
-                去复习
-              </a>
+              <div class="list-actions">
+                {% if item.is_favorite %}<span class="badge badge-favorite">重点题</span>{% endif %}
+                <a href="{{ url_for('mistake.mistake_detail', mistake_id=item.mistake_id) }}" class="btn-link btn-small btn-secondary">
+                  去复习
+                </a>
+              </div>
             </div>
 
             <div class="recommend-content">{{ item.content[:140] }}{% if item.content|length > 140 %}...{% endif %}</div>
+
+            {% if item.recommendation_reasons %}
+              <div class="recommend-reasons" aria-label="推荐原因">
+                <span class="recommend-reasons-label">推荐原因</span>
+                {% for reason in item.recommendation_reasons %}
+                  <span class="reason-chip">{{ reason }}</span>
+                {% endfor %}
+              </div>
+            {% elif item.recommendation_reason %}
+              <div class="recommend-reason-line">推荐原因：{{ item.recommendation_reason }}</div>
+            {% endif %}
 
             <div class="list-meta">
               所属错题本：{{ item.notebook_name }}

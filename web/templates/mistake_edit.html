@@ -32,6 +32,44 @@
       >{{ content }}</textarea>
     </div>
 
+    <div class="form-grid">
+      <div class="field">
+        <label for="chapter">章节</label>
+        <input id="chapter" name="chapter" type="text" value="{{ chapter }}" placeholder="例如：函数与导数" />
+      </div>
+
+      <div class="field">
+        <label for="knowledge_point">知识点</label>
+        <input
+          id="knowledge_point"
+          name="knowledge_point"
+          type="text"
+          value="{{ knowledge_point }}"
+          placeholder="例如：二次函数最值"
+        />
+      </div>
+
+      <div class="field">
+        <label for="error_tags">错因标签</label>
+        <input
+          id="error_tags"
+          name="error_tags"
+          type="text"
+          value="{{ error_tags }}"
+          placeholder="例如：审题错误、计算失误"
+        />
+      </div>
+
+      <div class="field">
+        <label for="difficulty">难度</label>
+        <select id="difficulty" name="difficulty">
+          {% for value, label in difficulty_options %}
+            <option value="{{ value }}" {% if difficulty == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
     <button type="submit">保存修改</button>
   </form>
 

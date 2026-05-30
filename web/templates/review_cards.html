@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+
+{% block title %}刷题卡片{% endblock %}
+
+{% block content %}
+  <h1>刷题卡片</h1>
+  <p class="sub">先做题，再核对解析并记录掌握情况。</p>
+
+  <div class="top-actions">
+    <a href="{{ url_for('mistake.review_recommendations') }}" class="btn-link btn-secondary">推荐列表</a>
+    <a href="{{ url_for('main.hello') }}" class="btn-link btn-secondary">返回首页</a>
+  </div>
+
+  {% if recommendations %}
+    <div class="review-card-shell" data-review-card-shell>
+      <div class="review-card-progress">
+        <span data-review-count>1 / {{ recommendations|length }}</span>
+        <div class="review-progress-track" aria-hidden="true">
+          <span data-review-progress style="width: {{ (100 / recommendations|length)|round(2) }}%;"></span>
+        </div>
+      </div>
+
+      <div class="review-card-stack">
+        {% for item in recommendations %}
+          <article
+            class="review-flash-card{% if not loop.first %} is-hidden{% endif %}"
+            data-review-card
+            data-card-index="{{ loop.index0 }}"
+            data-feedback-url="{{ url_for('mistake.review_feedback', mistake_id=item.mistake_id) }}"
+          >
+            <div class="section-head">
+              <div>
+                <div class="section-kicker">Card</div>
+                <h2>{{ item.title }}</h2>
+              </div>
+              <span class="mini-tag">{{ loop.index }} / {{ recommendations|length }}</span>
+            </div>
+
+            <div class="meta-tags">
+              <span class="badge">错题本：{{ item.notebook_name }}</span>
+              {% if item.is_favorite %}<span class="badge badge-favorite">重点题</span>{% endif %}
+              {% if item.chapter %}<span class="badge">章节：{{ item.chapter }}</span>{% endif %}
+              {% if item.knowledge_point %}<span class="badge">知识点：{{ item.knowledge_point }}</span>{% endif %}
+              {% if item.error_tags %}<span class="badge">错因：{{ item.error_tags }}</span>{% endif %}
+              <span class="badge">难度：{{ item.difficulty_label }}</span>
+            </div>
+
+            {% if item.recommendation_reasons %}
+              <div class="recommend-reasons recommend-reasons-card" aria-label="推荐原因">
+                <span class="recommend-reasons-label">推荐原因</span>
+                {% for reason in item.recommendation_reasons %}
+                  <span class="reason-chip">{{ reason }}</span>
+                {% endfor %}
+              </div>
+            {% elif item.recommendation_reason %}
+              <div class="recommend-reason-line">推荐原因：{{ item.recommendation_reason }}</div>
+            {% endif %}
+
+            <div class="review-question">{{ item.title }}</div>
+
+            {% if item.image_path %}
+              <img
+                src="{{ url_for('static', filename=item.image_path) }}"
+                alt="{{ item.title }}"
+                class="mistake-image review-card-image"
+              />
+            {% endif %}
+
+            <button type="button" class="review-reveal-button" data-reveal-answer>显示解析</button>
+
+            <div class="review-answer" data-review-answer hidden>
+              <div class="result-advice-title">解析/答案</div>
+              <div class="result-advice-text">{{ item.content }}</div>
+
+              <div class="feedback-actions feedback-actions-detail">
+                <button type="button" data-feedback="correct">记住了</button>
+                <button type="button" class="btn-secondary" data-feedback="wrong">没记住</button>
+              </div>
+            </div>
+
+            <div class="hint" data-card-status></div>
+          </article>
+        {% endfor %}
+      </div>
+
+      <div class="surface-card review-finished" data-review-finished hidden>
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Done</div>
+            <h2>本轮完成</h2>
+          </div>
+        </div>
+        <p class="sub" style="margin-bottom: 0;">已记录本轮刷题结果。</p>
+      </div>
+    </div>
+  {% else %}
+    <p class="sub">今天暂无推荐复习错题</p>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {% if recommendations %}
+    <script>
+      (function () {
+        const shell = document.querySelector("[data-review-card-shell]");
+        const cards = Array.from(document.querySelectorAll("[data-review-card]"));
+        const count = document.querySelector("[data-review-count]");
+        const progress = document.querySelector("[data-review-progress]");
+        const finished = document.querySelector("[data-review-finished]");
+        let current = 0;
+
+        if (!shell || !cards.length || !count || !progress || !finished) {
+          return;
+        }
+
+        function setCurrent(index) {
+          current = index;
+          cards.forEach(function (card, cardIndex) {
+            card.classList.toggle("is-hidden", cardIndex !== current);
+          });
+
+          if (current >= cards.length) {
+            cards.forEach(function (card) {
+              card.classList.add("is-hidden");
+            });
+            finished.hidden = false;
+            count.textContent = cards.length + " / " + cards.length;
+            progress.style.width = "100%";
+            return;
+          }
+
+          finished.hidden = true;
+          count.textContent = (current + 1) + " / " + cards.length;
+          progress.style.width = (((current + 1) / cards.length) * 100) + "%";
+        }
+
+        cards.forEach(function (card, index) {
+          const answer = card.querySelector("[data-review-answer]");
+          const revealButton = card.querySelector("[data-reveal-answer]");
+          const feedbackButtons = card.querySelectorAll("[data-feedback]");
+          const status = card.querySelector("[data-card-status]");
+
+          if (!answer || !revealButton || !status) {
+            return;
+          }
+
+          revealButton.addEventListener("click", function () {
+            answer.hidden = false;
+            revealButton.hidden = true;
+            card.classList.add("is-revealed");
+          });
+
+          feedbackButtons.forEach(function (button) {
+            button.addEventListener("click", async function () {
+              const formData = new FormData();
+              formData.append("feedback", button.dataset.feedback);
+              formData.append("next", "{{ url_for('mistake.review_cards') }}");
+
+              feedbackButtons.forEach(function (item) {
+                item.disabled = true;
+              });
+              status.textContent = "记录中...";
+
+              try {
+                const response = await fetch(card.dataset.feedbackUrl, {
+                  method: "POST",
+                  body: formData
+                });
+                if (!response.ok) {
+                  throw new Error("request failed");
+                }
+                status.textContent = "已记录";
+                setCurrent(index + 1);
+              } catch (error) {
+                status.textContent = "记录失败，请稍后重试";
+                feedbackButtons.forEach(function (item) {
+                  item.disabled = false;
+                });
+              }
+            });
+          });
+        });
+
+        setCurrent(0);
+      })();
+    </script>
+  {% endif %}
+{% endblock %}

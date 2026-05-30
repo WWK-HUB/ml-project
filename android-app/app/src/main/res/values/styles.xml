@@ -3,6 +3,6 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#2F6BFF</item>
+        <item name="android:colorAccent">#16A34A</item>
     </style>
 </resources>

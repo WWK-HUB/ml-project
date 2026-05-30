@@ -11,7 +11,7 @@ auth_bp = Blueprint("auth", __name__)
 
 def _get_safe_next_url() -> str:
     candidate = request.args.get("next") or request.form.get("next") or ""
-    if not candidate:
+    if not candidate or candidate.startswith("//"):
         return url_for("main.hello")
 
     parsed = urlparse(candidate)

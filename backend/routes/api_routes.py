@@ -12,14 +12,21 @@ from backend.services.mistake_service import (
     MISTAKE_SORTS,
     create_mistake as create_mistake_service,
     create_notebook as create_notebook_service,
+    delete_mistake_image as delete_mistake_image_service,
     delete_notebook as delete_notebook_service,
     delete_mistake as delete_mistake_service,
+    get_difficulty_label,
+    get_learning_streak_days,
     get_mistake_by_id,
     get_notebook_by_id,
     get_stats_overview,
+    list_favorite_mistakes,
+    list_mistake_images,
+    list_mistake_images_map,
     list_mistakes_by_notebook,
     list_notebooks,
     record_review_feedback,
+    set_mistake_favorite,
     update_notebook as update_notebook_service,
     update_mistake_image,
     update_mistake as update_mistake_service,
@@ -74,7 +81,18 @@ def _image_url(image_path):
     return url_for("static", filename=image_path, _external=True)
 
 
-def _serialize_mistake(mistake):
+def _serialize_image(image):
+    return {
+        "id": image["id"],
+        "mistake_id": image["mistake_id"],
+        "image_path": image["image_path"],
+        "image_url": _image_url(image["image_path"]),
+        "created_at": image["created_at"],
+        "sort_order": image["sort_order"],
+    }
+
+
+def _serialize_mistake(mistake, images=None):
     forgetting_probability = None
     try:
         forgetting_probability = int(
@@ -90,6 +108,11 @@ def _serialize_mistake(mistake):
     except Exception as exc:
         current_app.logger.warning("Failed to calculate forgetting probability: %s", exc)
 
+    image_items = [_serialize_image(image) for image in (images or [])]
+    image_path = mistake.image_path
+    if not image_path and image_items:
+        image_path = image_items[0]["image_path"]
+
     return {
         "id": mistake.id,
         "notebook_id": mistake.notebook_id,
@@ -97,14 +120,27 @@ def _serialize_mistake(mistake):
         "question": mistake.title,
         "content": mistake.content,
         "answer": mistake.content,
-        "image_path": mistake.image_path,
-        "image_url": _image_url(mistake.image_path),
+        "image_path": image_path,
+        "image_url": _image_url(image_path),
+        "images": image_items,
+        "image_count": len(image_items),
+        "subject": mistake.subject,
+        "chapter": mistake.chapter,
+        "knowledge_point": mistake.knowledge_point,
+        "knowledgePoint": mistake.knowledge_point,
+        "error_tags": mistake.error_tags,
+        "errorTags": mistake.error_tags,
+        "difficulty": mistake.difficulty,
+        "difficulty_label": get_difficulty_label(mistake.difficulty),
+        "difficultyLabel": get_difficulty_label(mistake.difficulty),
         "created_at": _format_datetime(mistake.created_at),
         "error_count": mistake.error_count,
         "mistake_count": mistake.error_count,
         "review_count": mistake.review_count,
         "last_review_time": _format_datetime(mistake.last_review_time),
         "forgetting_probability": forgetting_probability,
+        "is_favorite": bool(mistake.is_favorite),
+        "isFavorite": bool(mistake.is_favorite),
     }
 
 
@@ -127,6 +163,21 @@ def _parse_min_forgetting(raw_value):
     return value, None
 
 
+def _parse_bool(value, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on", "favorite", "收藏"}:
+        return True
+    if text in {"0", "false", "no", "off", "unfavorite", "取消收藏"}:
+        return False
+    return default
+
+
 def _calculate_forgetting_probability(mistake) -> float:
     return float(
         calculate_forgetting_probability(
@@ -137,6 +188,14 @@ def _calculate_forgetting_probability(mistake) -> float:
     )
 
 
+def _safe_calculate_forgetting_probability(mistake) -> float:
+    try:
+        return _calculate_forgetting_probability(mistake)
+    except Exception as exc:
+        current_app.logger.warning("Failed to calculate forgetting probability: %s", exc)
+        return 0.0
+
+
 def _round_probability(value) -> float:
     return round(float(value or 0.0), 4)
 
@@ -144,7 +203,7 @@ def _round_probability(value) -> float:
 def _serialize_forgetting(mistake):
     return {
         "mistake_id": mistake.id,
-        "forgetting_probability": _round_probability(_calculate_forgetting_probability(mistake)),
+        "forgetting_probability": _round_probability(_safe_calculate_forgetting_probability(mistake)),
         "review_count": mistake.review_count,
         "mistake_count": mistake.error_count,
         "error_count": mistake.error_count,
@@ -172,15 +231,39 @@ def _serialize_recommendation(item):
         "answer": content,
         "image_path": image_path,
         "image_url": _image_url(image_path),
+        "subject": item.get("subject", ""),
+        "chapter": item.get("chapter", ""),
+        "knowledge_point": item.get("knowledge_point", ""),
+        "knowledgePoint": item.get("knowledge_point", ""),
+        "error_tags": item.get("error_tags", ""),
+        "errorTags": item.get("error_tags", ""),
+        "difficulty": item.get("difficulty", "normal"),
+        "difficulty_label": item.get("difficulty_label") or get_difficulty_label(item.get("difficulty")),
+        "difficultyLabel": item.get("difficulty_label") or get_difficulty_label(item.get("difficulty")),
         "review_count": item.get("review_count", 0),
         "mistake_count": mistake_count,
         "error_count": mistake_count,
         "forgetting_probability": _round_probability(item.get("forgetting_probability", 0.0)),
+        "forgetting_probability_percent": item.get("forgetting_probability_percent"),
         "created_at": item.get("created_at"),
         "last_reviewed_at": item.get("last_reviewed_at") or item.get("last_review_time"),
+        "is_favorite": bool(item.get("is_favorite", False)),
+        "isFavorite": bool(item.get("is_favorite", False)),
+        "review_gap_days": item.get("review_gap_days"),
+        "recommendation_reason": item.get("recommendation_reason", ""),
+        "recommendationReason": item.get("recommendation_reason", ""),
+        "recommendation_reasons": item.get("recommendation_reasons", []),
+        "recommendationReasons": item.get("recommendation_reasons", []),
     }
 
-    for key in ("mastery_score", "mastery_label", "priority_score", "priority_label"):
+    for key in (
+        "mastery_score",
+        "mastery_label",
+        "priority_score",
+        "priority_label",
+        "forgetting_probability_percent",
+        "review_gap_days",
+    ):
         if key in item:
             data[key] = item[key]
 
@@ -227,6 +310,20 @@ def _save_uploaded_image(uploaded_file) -> str:
     saved_path = upload_dir / filename
     uploaded_file.save(saved_path)
     return f"uploads/{filename}"
+
+
+def _uploaded_image_files():
+    files = []
+    for field_name in ("image", "images"):
+        files.extend(request.files.getlist(field_name))
+    return [file for file in files if file is not None and file.filename]
+
+
+def _validate_uploaded_image_files(uploaded_files):
+    for uploaded_file in uploaded_files:
+        extension = _get_image_extension(uploaded_file.filename or "")
+        if extension not in ALLOWED_IMAGE_EXTENSIONS:
+            raise ValueError("仅支持 png、jpg、jpeg、gif、webp 图片格式")
 
 
 def _current_user():
@@ -327,6 +424,30 @@ def me(current_user):
     return _success(_serialize_user(current_user))
 
 
+@api_bp.get("/profile")
+@api_login_required
+def profile(current_user):
+    stats = get_stats_overview(current_user.id)
+    recommendations = get_today_recommendations(current_user.id, limit=20)
+    favorites = list_favorite_mistakes(current_user.id, limit=5)
+    image_map = list_mistake_images_map([mistake.id for mistake in favorites], current_user.id)
+
+    return _success(
+        {
+            "user": _serialize_user(current_user),
+            "stats": {
+                **stats,
+                "streak_days": get_learning_streak_days(current_user.id),
+                "today_task_count": len(recommendations),
+            },
+            "favorite_mistakes": [
+                _serialize_mistake(mistake, image_map.get(mistake.id, []))
+                for mistake in favorites
+            ],
+        }
+    )
+
+
 @api_bp.get("/notebooks")
 @api_login_required
 def notebook_list(current_user):
@@ -411,7 +532,11 @@ def mistake_list(current_user, notebook_id: int):
         sort=sort,
         min_forgetting=min_forgetting,
     )
-    return _success([_serialize_mistake(mistake) for mistake in mistakes])
+    image_map = list_mistake_images_map([mistake.id for mistake in mistakes], current_user.id)
+    return _success([
+        _serialize_mistake(mistake, image_map.get(mistake.id, []))
+        for mistake in mistakes
+    ])
 
 
 @api_bp.post("/notebooks/<int:notebook_id>/mistakes")
@@ -428,6 +553,11 @@ def create_mistake(current_user, notebook_id: int):
     title = _get_text_field(data, "title", "question")
     content = _get_text_field(data, "content", "answer")
     image_path = _get_text_field(data, "image_path") or None
+    subject = _get_text_field(data, "subject")
+    chapter = _get_text_field(data, "chapter")
+    knowledge_point = _get_text_field(data, "knowledge_point", "knowledgePoint")
+    error_tags = _get_text_field(data, "error_tags", "errorTags")
+    difficulty = _get_text_field(data, "difficulty") or "normal"
 
     if not title:
         return _error("题目内容不能为空", 400)
@@ -441,6 +571,11 @@ def create_mistake(current_user, notebook_id: int):
             title=title,
             content=content,
             image_path=image_path,
+            subject=subject,
+            chapter=chapter,
+            knowledge_point=knowledge_point,
+            error_tags=error_tags,
+            difficulty=difficulty,
         )
     except ValueError as exc:
         return _error(str(exc), 403)
@@ -448,7 +583,7 @@ def create_mistake(current_user, notebook_id: int):
     mistake = get_mistake_by_id(mistake_id, current_user.id)
     if mistake is None:
         return _error("创建错题失败", 500)
-    return _success(_serialize_mistake(mistake), 201)
+    return _success(_serialize_mistake(mistake, list_mistake_images(mistake.id, current_user.id)), 201)
 
 
 @api_bp.get("/mistakes/<int:mistake_id>")
@@ -457,7 +592,7 @@ def mistake_detail(current_user, mistake_id: int):
     mistake = get_mistake_by_id(mistake_id, current_user.id)
     if mistake is None:
         return _error("错题不存在或无权访问", 404)
-    return _success(_serialize_mistake(mistake))
+    return _success(_serialize_mistake(mistake, list_mistake_images(mistake_id, current_user.id)))
 
 
 @api_bp.get("/mistakes/<int:mistake_id>/ai-analysis")
@@ -495,8 +630,21 @@ def update_mistake(current_user, mistake_id: int):
 
     title_input = _get_optional_text_field(data, "title", "question")
     content_input = _get_optional_text_field(data, "content", "answer")
-    if title_input is None and content_input is None:
-        return _error("请至少提供 title/question 或 content/answer", 400)
+    subject_input = _get_optional_text_field(data, "subject")
+    chapter_input = _get_optional_text_field(data, "chapter")
+    knowledge_point_input = _get_optional_text_field(data, "knowledge_point", "knowledgePoint")
+    error_tags_input = _get_optional_text_field(data, "error_tags", "errorTags")
+    difficulty_input = _get_optional_text_field(data, "difficulty")
+    if (
+        title_input is None
+        and content_input is None
+        and subject_input is None
+        and chapter_input is None
+        and knowledge_point_input is None
+        and error_tags_input is None
+        and difficulty_input is None
+    ):
+        return _error("请至少提供一个要修改的字段", 400)
 
     title = mistake.title if title_input is None else title_input
     content = mistake.content if content_input is None else content_input
@@ -506,13 +654,23 @@ def update_mistake(current_user, mistake_id: int):
     if not content:
         return _error("正确答案或解析不能为空", 400)
 
-    if not update_mistake_service(mistake_id, current_user.id, title, content):
+    if not update_mistake_service(
+        mistake_id,
+        current_user.id,
+        title,
+        content,
+        subject=subject_input,
+        chapter=chapter_input,
+        knowledge_point=knowledge_point_input,
+        error_tags=error_tags_input,
+        difficulty=difficulty_input,
+    ):
         return _error("错题不存在或无权访问", 404)
 
     updated = get_mistake_by_id(mistake_id, current_user.id)
     if updated is None:
         return _error("修改错题失败", 500)
-    return _success(_serialize_mistake(updated))
+    return _success(_serialize_mistake(updated, list_mistake_images(mistake_id, current_user.id)))
 
 
 @api_bp.delete("/mistakes/<int:mistake_id>")
@@ -523,6 +681,38 @@ def delete_mistake(current_user, mistake_id: int):
     return _success({"id": mistake_id})
 
 
+@api_bp.get("/favorites")
+@api_login_required
+def favorite_mistake_list(current_user):
+    favorites = list_favorite_mistakes(current_user.id)
+    image_map = list_mistake_images_map([mistake.id for mistake in favorites], current_user.id)
+    return _success([
+        _serialize_mistake(mistake, image_map.get(mistake.id, []))
+        for mistake in favorites
+    ])
+
+
+@api_bp.route("/mistakes/<int:mistake_id>/favorite", methods=["POST", "PUT", "DELETE"])
+@api_login_required
+def favorite_mistake(current_user, mistake_id: int):
+    if request.method == "DELETE":
+        is_favorite = False
+    else:
+        data = _get_json_data() or {}
+        is_favorite = _parse_bool(
+            data.get("is_favorite", data.get("isFavorite", data.get("favorite"))),
+            True,
+        )
+
+    if not set_mistake_favorite(mistake_id, current_user.id, is_favorite):
+        return _error("错题不存在或无权访问", 404)
+
+    mistake = get_mistake_by_id(mistake_id, current_user.id)
+    if mistake is None:
+        return _error("错题不存在或无权访问", 404)
+    return _success(_serialize_mistake(mistake, list_mistake_images(mistake_id, current_user.id)))
+
+
 @api_bp.post("/mistakes/<int:mistake_id>/image")
 @api_login_required
 def upload_mistake_image(current_user, mistake_id: int):
@@ -530,25 +720,42 @@ def upload_mistake_image(current_user, mistake_id: int):
     if mistake is None:
         return _error("错题不存在或无权访问", 404)
 
-    uploaded_file = request.files.get("image")
-    if uploaded_file is None or not uploaded_file.filename:
+    uploaded_files = _uploaded_image_files()
+    if not uploaded_files:
         return _error("请上传图片文件", 400)
 
     try:
-        image_path = _save_uploaded_image(uploaded_file)
+        _validate_uploaded_image_files(uploaded_files)
     except ValueError as exc:
         return _error(str(exc), 400)
 
-    if not update_mistake_image(mistake_id, current_user.id, image_path):
-        return _error("错题不存在或无权访问", 404)
+    uploaded_images = []
+    for uploaded_file in uploaded_files:
+        image_path = _save_uploaded_image(uploaded_file)
+        image_id = update_mistake_image(mistake_id, current_user.id, image_path)
+        if not image_id:
+            return _error("错题不存在或无权访问", 404)
+        uploaded_images.extend(list_mistake_images(mistake_id, current_user.id)[-1:])
 
+    all_images = list_mistake_images(mistake_id, current_user.id)
+    first_image = uploaded_images[0] if uploaded_images else None
     return _success(
         {
             "mistake_id": mistake_id,
-            "image_path": image_path,
-            "image_url": _image_url(image_path),
+            "image_path": first_image["image_path"] if first_image else None,
+            "image_url": _image_url(first_image["image_path"]) if first_image else None,
+            "images": [_serialize_image(image) for image in all_images],
+            "uploaded_images": [_serialize_image(image) for image in uploaded_images],
         }
     )
+
+
+@api_bp.delete("/mistake-images/<int:image_id>")
+@api_login_required
+def delete_mistake_image(current_user, image_id: int):
+    if not delete_mistake_image_service(image_id, current_user.id):
+        return _error("图片不存在或无权访问", 404)
+    return _success({"id": image_id})
 
 
 @api_bp.get("/review/recommendations")
@@ -607,7 +814,7 @@ def review_mistake_feedback(current_user, mistake_id: int):
             "mistake_count": updated.error_count,
             "error_count": updated.error_count,
             "forgetting_probability": _round_probability(
-                _calculate_forgetting_probability(updated)
+                _safe_calculate_forgetting_probability(updated)
             ),
             "last_reviewed_at": _format_datetime(updated.last_review_time),
         }
@@ -632,7 +839,7 @@ def notebook_mastery(current_user, notebook_id: int):
         return _error("错题本不存在或无权访问", 404)
 
     mistakes = list_mistakes_by_notebook(notebook_id, current_user.id)
-    probabilities = [_calculate_forgetting_probability(mistake) for mistake in mistakes]
+    probabilities = [_safe_calculate_forgetting_probability(mistake) for mistake in mistakes]
     average_probability = sum(probabilities) / len(probabilities) if probabilities else 0.0
     mastery = max(0, min(100, int(round(100 - average_probability * 100))))
 

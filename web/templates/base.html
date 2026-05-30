@@ -15,8 +15,11 @@
           <div class="auth-links">
             {% if current_username %}
               <span class="auth-user">当前用户：{{ current_username }}</span>
+              <a href="{{ url_for('mistake.profile') }}" class="btn-link btn-secondary btn-small">我的</a>
               <a href="{{ url_for('mistake.notebook_list') }}" class="btn-link btn-secondary btn-small">错题本</a>
               <a href="{{ url_for('mistake.review_recommendations') }}" class="btn-link btn-secondary btn-small">推荐复习</a>
+              <a href="{{ url_for('mistake.favorite_mistakes') }}" class="btn-link btn-secondary btn-small">重点题</a>
+              <a href="{{ url_for('mistake.review_cards') }}" class="btn-link btn-secondary btn-small">刷题卡片</a>
               <a href="{{ url_for('mistake.stats_overview') }}" class="btn-link btn-secondary btn-small">统计</a>
               <a href="{{ url_for('auth.logout') }}" class="btn-link btn-secondary btn-small">退出登录</a>
             {% else %}

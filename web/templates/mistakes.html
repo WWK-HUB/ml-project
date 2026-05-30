@@ -14,7 +14,7 @@
 
   <form method="get" class="filter-form">
     <div class="filter-field">
-      <label for="keyword">搜索题目或解析</label>
+      <label for="keyword">搜索题目、解析、章节、知识点或错因</label>
       <input
         id="keyword"
         name="keyword"
@@ -57,9 +57,12 @@
               <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="mistake-title-link">
                 {{ mistake.title }}
               </a>
-              <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">
-                查看详情
-              </a>
+              <div class="list-actions">
+                {% if mistake.is_favorite %}<span class="badge badge-favorite">重点题</span>{% endif %}
+                <a href="{{ url_for('mistake.mistake_detail', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">
+                  查看详情
+                </a>
+              </div>
             </div>
 
             <div class="recommend-content">{{ mistake.content[:120] }}{% if mistake.content|length > 120 %}...{% endif %}</div>
@@ -69,6 +72,13 @@
               · 错误次数：{{ mistake.error_count }}
               · 复习次数：{{ mistake.review_count }}
               · 最后复习时间：{{ mistake.last_review_time or '尚未复习' }}
+            </div>
+
+            <div class="meta-tags">
+              {% if mistake.chapter %}<span class="badge">章节：{{ mistake.chapter }}</span>{% endif %}
+              {% if mistake.knowledge_point %}<span class="badge">知识点：{{ mistake.knowledge_point }}</span>{% endif %}
+              {% if mistake.error_tags %}<span class="badge">错因：{{ mistake.error_tags }}</span>{% endif %}
+              <span class="badge">难度：{{ mistake.difficulty_label }}</span>
             </div>
 
             <div class="score-grid">
@@ -90,6 +100,14 @@
 
             <div class="feedback-actions">
               <a href="{{ url_for('mistake.edit_mistake', mistake_id=mistake.id) }}" class="btn-link btn-small btn-secondary">编辑</a>
+
+              <form method="post" action="{{ url_for('mistake.favorite_mistake_route', mistake_id=mistake.id) }}">
+                <input type="hidden" name="action" value="{{ 'remove' if mistake.is_favorite else 'add' }}" />
+                <input type="hidden" name="next" value="{{ url_for('mistake.mistake_list', notebook_id=notebook_id) }}" />
+                <button type="submit" class="btn-small btn-secondary">
+                  {{ '取消重点' if mistake.is_favorite else '设为重点' }}
+                </button>
+              </form>
 
               <form method="post" action="{{ url_for('mistake.review_feedback', mistake_id=mistake.id) }}">
                 <input type="hidden" name="feedback" value="correct" />
