@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.animation.ValueAnimator;
 import android.Manifest;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -27,11 +28,15 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -70,6 +75,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -77,8 +84,13 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
 public class MainActivity extends ComponentActivity {
-    private static final String API_BASE_URL = "https://ml-project-v54g.onrender.com";
+    private static final String API_BASE_URL = BuildConfig.API_BASE_URL;
     private static final int REQUEST_PICK_IMAGE = 1001;
     private static final int REQUEST_PICK_CREATE_IMAGE = 1002;
     private static final int MAX_CREATE_IMAGES = 9;
@@ -251,22 +263,31 @@ public class MainActivity extends ComponentActivity {
             return;
         }
 
-        List<Uri> imageUris = new ArrayList<>();
+        List<CreateImageEditRequest> editRequests = new ArrayList<>();
         ClipData clipData = data.getClipData();
         if (clipData != null) {
             for (int index = 0; index < clipData.getItemCount(); index++) {
-                imageUris.add(clipData.getItemAt(index).getUri());
+                editRequests.add(new CreateImageEditRequest(
+                        clipData.getItemAt(index).getUri(),
+                        "上传图片",
+                        null
+                ));
             }
         } else if (data.getData() != null) {
-            imageUris.add(data.getData());
+            editRequests.add(new CreateImageEditRequest(data.getData(), "上传图片", null));
         }
 
-        if (imageUris.isEmpty()) {
+        if (editRequests.isEmpty()) {
             clearPendingImageUploadViews();
             return;
         }
 
-        uploadSelectedImages(mistakeId, imageUris);
+        startUploadImageEditQueue(
+                mistakeId,
+                editRequests,
+                pendingImageUploadStatus,
+                pendingImageUploadButton
+        );
     }
 
     @Override
@@ -1106,20 +1127,24 @@ public class MainActivity extends ComponentActivity {
     private void logout() {
         Toast.makeText(this, "正在退出登录...", Toast.LENGTH_SHORT).show();
         executor.execute(() -> {
+            Exception logoutError = null;
             try {
                 apiClient.logout();
-                runOnMain(() -> {
-                    Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show();
-                    pendingOpenReviewRecommendations = false;
-                    showLoginPage();
-                });
             } catch (ApiException | IOException | JSONException exception) {
-                runOnMain(() -> Toast.makeText(
-                        this,
-                        readableMessage(exception),
-                        Toast.LENGTH_SHORT
-                ).show());
+                logoutError = exception;
+                apiClient.logoutClearSession();
             }
+
+            Exception finalLogoutError = logoutError;
+            runOnMain(() -> {
+                Toast.makeText(
+                        this,
+                        finalLogoutError == null ? "已退出登录" : "本地登录态已清除，服务端退出请求失败",
+                        Toast.LENGTH_SHORT
+                ).show();
+                pendingOpenReviewRecommendations = false;
+                showLoginPage();
+            });
         });
     }
 
@@ -1627,7 +1652,7 @@ public class MainActivity extends ComponentActivity {
         questionBlock.setClickable(true);
         card.addView(questionBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
 
-        if (!recommendation.imageUrl.isEmpty()) {
+        if (hasUsableImageReference(recommendation.imageUrl)) {
             LinearLayout imageBlock = new LinearLayout(this);
             imageBlock.setOrientation(LinearLayout.VERTICAL);
             imageBlock.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -2279,8 +2304,21 @@ public class MainActivity extends ComponentActivity {
         });
         root.addView(backButton, marginParams(-1, dp(44), 0, 0, 0, dp(12)));
 
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView title = pageTitle("错题详情");
-        root.addView(title, matchWrap());
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button favoriteStarButton = new Button(this);
+        favoriteStarButton.setText("☆");
+        favoriteStarButton.setEnabled(false);
+        favoriteStarButton.setContentDescription("重点状态加载中");
+        styleSecondaryButton(favoriteStarButton);
+        favoriteStarButton.setTextSize(22);
+        titleRow.addView(favoriteStarButton, marginParams(dp(52), dp(46), dp(12), 0, 0, 0));
+        root.addView(titleRow, marginParams(-1, -2, 0, 0, 0, dp(4)));
 
         TextView status = statusText("正在加载错题详情...");
         root.addView(status, marginParams(-1, -2, 0, dp(12), 0, dp(12)));
@@ -2303,27 +2341,44 @@ public class MainActivity extends ComponentActivity {
         styleSecondaryButton(retryButton);
         retryButton.setVisibility(View.GONE);
         root.addView(retryButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
-        retryButton.setOnClickListener(view -> loadMistakeDetail(mistakeId, status, detailContainer, retryButton));
+        retryButton.setOnClickListener(view -> loadMistakeDetail(
+                mistakeId,
+                status,
+                detailContainer,
+                retryButton,
+                favoriteStarButton
+        ));
 
         setContentViewWithBottomNav(root, fromProfile ? NavTab.PROFILE : NavTab.NOTEBOOKS);
-        loadMistakeDetail(mistakeId, status, detailContainer, retryButton);
+        loadMistakeDetail(mistakeId, status, detailContainer, retryButton, favoriteStarButton);
     }
 
     private void loadMistakeDetail(
             int mistakeId,
             TextView status,
             LinearLayout detailContainer,
-            Button retryButton
+            Button retryButton,
+            Button favoriteStarButton
     ) {
         status.setText("正在加载错题详情...");
         status.setTextColor(TEXT_SECONDARY);
         retryButton.setVisibility(View.GONE);
+        favoriteStarButton.setEnabled(false);
+        favoriteStarButton.setText("☆");
+        favoriteStarButton.setTextColor(GREEN_DARK);
+        favoriteStarButton.setContentDescription("重点状态加载中");
         detailContainer.removeAllViews();
 
         executor.execute(() -> {
             try {
                 MistakeDetail detail = apiClient.getMistakeDetail(mistakeId);
-                runOnMain(() -> renderMistakeDetail(detail, status, detailContainer, retryButton));
+                runOnMain(() -> renderMistakeDetail(
+                        detail,
+                        status,
+                        detailContainer,
+                        retryButton,
+                        favoriteStarButton
+                ));
             } catch (ApiException | IOException | JSONException exception) {
                 runOnMain(() -> {
                     status.setText(readableMessage(exception));
@@ -2338,69 +2393,50 @@ public class MainActivity extends ComponentActivity {
             MistakeDetail detail,
             TextView status,
             LinearLayout detailContainer,
-            Button retryButton
+            Button retryButton,
+            Button favoriteStarButton
     ) {
         retryButton.setVisibility(View.GONE);
         detailContainer.removeAllViews();
         status.setText("加载完成");
         status.setTextColor(TEXT_SECONDARY);
+        configureFavoriteStar(favoriteStarButton, detail, status);
 
-        Button editButton = new Button(this);
-        editButton.setText("编辑");
-        stylePrimaryButton(editButton);
-        editButton.setOnClickListener(view -> showEditMistakePage(detail));
+        detailContainer.addView(sectionBlock("题目", detail.title.isEmpty() ? "未命名错题" : detail.title),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("内容/解析", detail.content.isEmpty() ? "暂无内容" : detail.content),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
 
-        Button deleteButton = new Button(this);
-        deleteButton.setText("删除");
-        styleDangerButton(deleteButton);
-        deleteButton.setOnClickListener(view -> confirmDeleteMistake(detail.id, status, deleteButton));
-
-        LinearLayout editActions = new LinearLayout(this);
-        editActions.setOrientation(LinearLayout.HORIZONTAL);
-        editActions.addView(editButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        deleteParams.setMargins(dp(10), 0, 0, 0);
-        editActions.addView(deleteButton, deleteParams);
-        detailContainer.addView(editActions, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
-
-        Button favoriteButton = new Button(this);
-        favoriteButton.setText(detail.isFavorite ? "取消重点" : "设为重点");
-        if (detail.isFavorite) {
-            styleSecondaryButton(favoriteButton);
-        } else {
-            stylePrimaryButton(favoriteButton);
+        List<MistakeImage> detailImages = validMistakeImages(detail.images);
+        for (int index = 0; index < detailImages.size(); index++) {
+            addMistakeImageBlock(
+                    detailContainer,
+                    detail.id,
+                    detailImages.get(index),
+                    index,
+                    detailImages.size(),
+                    status,
+                    false
+            );
         }
-        favoriteButton.setOnClickListener(view -> submitFavoriteToggle(
-                detail.id,
-                !detail.isFavorite,
-                status,
-                favoriteButton
-        ));
-        detailContainer.addView(favoriteButton, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
 
-        Button uploadImageButton = new Button(this);
-        uploadImageButton.setText("上传图片");
-        stylePrimaryButton(uploadImageButton);
-        uploadImageButton.setOnClickListener(view -> openImagePicker(detail.id, status, uploadImageButton));
+        detailContainer.addView(sectionBlock(
+                        "分类",
+                        classificationText(
+                                detail.chapter,
+                                detail.knowledgePoint,
+                                detail.errorTags,
+                                detail.difficultyLabel,
+                                "\n"
+                        )
+                ),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("复习信息", detailMeta(detail)),
+                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        detailContainer.addView(sectionBlock("创建时间", detail.createdAt.isEmpty() ? "暂无创建时间" : detail.createdAt),
+                marginParams(-1, -2, 0, 0, 0, dp(14)));
 
-        Button cameraUploadButton = new Button(this);
-        cameraUploadButton.setText("拍照上传");
-        styleSecondaryButton(cameraUploadButton);
-        cameraUploadButton.setOnClickListener(view -> openCameraForUpload(detail.id, status, cameraUploadButton));
-
-        LinearLayout imageActions = new LinearLayout(this);
-        imageActions.setOrientation(LinearLayout.HORIZONTAL);
-        imageActions.addView(uploadImageButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        LinearLayout.LayoutParams cameraParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        cameraParams.setMargins(dp(10), 0, 0, 0);
-        imageActions.addView(cameraUploadButton, cameraParams);
-        detailContainer.addView(imageActions, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
-
-        Button aiAnalysisButton = new Button(this);
-        aiAnalysisButton.setText("AI 分析");
-        styleSecondaryButton(aiAnalysisButton);
-        aiAnalysisButton.setOnClickListener(view -> loadAiAnalysis(detail.id, status, aiAnalysisButton));
-        detailContainer.addView(aiAnalysisButton, marginParams(-1, dp(48), 0, 0, 0, dp(10)));
+        LinearLayout reviewBlock = titledActionBlock("复习操作", "根据这次复习结果更新掌握情况");
 
         Button rememberedButton = new Button(this);
         rememberedButton.setText("已掌握");
@@ -2430,70 +2466,129 @@ public class MainActivity extends ComponentActivity {
         LinearLayout.LayoutParams forgotParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
         forgotParams.setMargins(dp(10), 0, 0, 0);
         reviewActions.addView(forgotButton, forgotParams);
-        detailContainer.addView(reviewActions, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
+        reviewBlock.addView(reviewActions, marginParams(-1, dp(48), 0, dp(10), 0, 0));
+        detailContainer.addView(reviewBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
 
-        detailContainer.addView(sectionBlock("题目", detail.title.isEmpty() ? "未命名错题" : detail.title),
-                marginParams(-1, -2, 0, 0, 0, dp(10)));
-        detailContainer.addView(sectionBlock("内容/解析", detail.content.isEmpty() ? "暂无内容" : detail.content),
-                marginParams(-1, -2, 0, 0, 0, dp(10)));
-        detailContainer.addView(sectionBlock(
-                        "分类",
-                        classificationText(
-                                detail.chapter,
-                                detail.knowledgePoint,
-                                detail.errorTags,
-                                detail.difficultyLabel,
-                                "\n"
-                        )
-                ),
-                marginParams(-1, -2, 0, 0, 0, dp(10)));
-        detailContainer.addView(sectionBlock("复习信息", detailMeta(detail)),
-                marginParams(-1, -2, 0, 0, 0, dp(10)));
-        detailContainer.addView(sectionBlock("创建时间", detail.createdAt.isEmpty() ? "暂无创建时间" : detail.createdAt),
-                marginParams(-1, -2, 0, 0, 0, dp(10)));
+        Button aiAnalysisButton = new Button(this);
+        aiAnalysisButton.setText("AI 分析");
+        styleSecondaryButton(aiAnalysisButton);
+        aiAnalysisButton.setOnClickListener(view -> loadAiAnalysis(detail.id, status, aiAnalysisButton));
 
-        if (detail.images.isEmpty()) {
-            detailContainer.addView(sectionBlock("图片", "暂无图片"),
-                    marginParams(-1, -2, 0, 0, 0, dp(10)));
-        } else {
-            for (int index = 0; index < detail.images.size(); index++) {
-                MistakeImage image = detail.images.get(index);
-                LinearLayout imageBlock = new LinearLayout(this);
-                imageBlock.setOrientation(LinearLayout.VERTICAL);
-                imageBlock.setPadding(dp(16), dp(14), dp(16), dp(14));
-                applyCardStyle(imageBlock);
+        LinearLayout aiBlock = titledActionBlock("AI 辅助", "需要时查看错因分析和学习建议");
+        aiBlock.addView(aiAnalysisButton, marginParams(-1, dp(48), 0, dp(10), 0, 0));
+        detailContainer.addView(aiBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
 
-                TextView imageTitle = text("图片 " + (index + 1) + " / " + detail.images.size(), 14, GREEN_DARK);
-                imageTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-                imageBlock.addView(imageTitle, matchWrap());
+        Button editButton = new Button(this);
+        editButton.setText("编辑");
+        stylePrimaryButton(editButton);
+        editButton.setOnClickListener(view -> showEditMistakePage(detail));
 
-                TextView imageStatus = text("正在加载图片...", 14, TEXT_SECONDARY);
-                imageBlock.addView(imageStatus, marginParams(-1, -2, 0, dp(8), 0, dp(8)));
+        Button deleteButton = new Button(this);
+        deleteButton.setText("删除");
+        styleDangerButton(deleteButton);
+        deleteButton.setOnClickListener(view -> confirmDeleteMistake(detail.id, status, deleteButton));
 
-                ImageView imageView = new ImageView(this);
-                imageView.setAdjustViewBounds(true);
-                imageView.setMaxHeight(dp(320));
-                imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                imageView.setVisibility(View.GONE);
-                imageBlock.addView(imageView, marginParams(-1, -2, 0, 0, 0, dp(10)));
+        LinearLayout bottomActions = new LinearLayout(this);
+        bottomActions.setOrientation(LinearLayout.HORIZONTAL);
+        bottomActions.addView(editButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        deleteParams.setMargins(dp(10), 0, 0, 0);
+        bottomActions.addView(deleteButton, deleteParams);
 
-                if (image.id > 0) {
-                    Button deleteImageButton = new Button(this);
-                    deleteImageButton.setText("删除这张图片");
-                    styleDangerButton(deleteImageButton);
-                    deleteImageButton.setOnClickListener(view -> confirmDeleteMistakeImage(
-                            detail.id,
-                            image.id,
-                            status,
-                            deleteImageButton
-                    ));
-                    imageBlock.addView(deleteImageButton, marginParams(-1, dp(44), 0, 0, 0, 0));
-                }
+        LinearLayout manageBlock = titledActionBlock("更多操作", "编辑内容或删除这道错题");
+        manageBlock.addView(bottomActions, marginParams(-1, dp(48), 0, dp(10), 0, 0));
+        detailContainer.addView(manageBlock, marginParams(-1, -2, 0, 0, 0, dp(16)));
+    }
 
-                detailContainer.addView(imageBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
-                loadDetailImage(image.imageUrl, imageView, imageStatus);
-            }
+    private void configureFavoriteStar(Button favoriteStarButton, MistakeDetail detail, TextView status) {
+        favoriteStarButton.setEnabled(true);
+        favoriteStarButton.setText(detail.isFavorite ? "★" : "☆");
+        favoriteStarButton.setContentDescription(detail.isFavorite ? "取消重点题" : "设为重点题");
+        styleButton(
+                favoriteStarButton,
+                detail.isFavorite ? GREEN_SOFT : CARD_BACKGROUND,
+                detail.isFavorite ? WARM_ACCENT : GREEN_DARK,
+                detail.isFavorite ? WARM_ACCENT : GREEN_BORDER
+        );
+        favoriteStarButton.setTextSize(24);
+        favoriteStarButton.setOnClickListener(view -> submitFavoriteToggle(
+                detail.id,
+                !detail.isFavorite,
+                status,
+                favoriteStarButton
+        ));
+    }
+
+    private LinearLayout titledActionBlock(String label, String hint) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(16), dp(14), dp(16), dp(14));
+        applyCardStyle(block);
+
+        TextView labelView = text(label, 14, GREEN_DARK);
+        labelView.setTypeface(null, android.graphics.Typeface.BOLD);
+        block.addView(labelView, matchWrap());
+
+        if (!hint.isEmpty()) {
+            TextView hintView = text(hint, 14, TEXT_SECONDARY);
+            block.addView(hintView, marginParams(-1, -2, 0, dp(6), 0, 0));
         }
+        return block;
+    }
+
+    private void addMistakeImageBlock(
+            LinearLayout container,
+            int mistakeId,
+            MistakeImage image,
+            int index,
+            int totalCount,
+            TextView status,
+            boolean allowDelete
+    ) {
+        if (image == null || !hasUsableImageReference(image.imageUrl)) {
+            return;
+        }
+        LinearLayout imageBlock = new LinearLayout(this);
+        imageBlock.setOrientation(LinearLayout.VERTICAL);
+        imageBlock.setPadding(dp(16), dp(14), dp(16), dp(14));
+        applyCardStyle(imageBlock);
+
+        TextView imageTitle = text("图片 " + (index + 1) + " / " + totalCount, 14, GREEN_DARK);
+        imageTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        imageBlock.addView(imageTitle, matchWrap());
+
+        TextView imageStatus = text("正在加载图片...", 14, TEXT_SECONDARY);
+        imageBlock.addView(imageStatus, marginParams(-1, -2, 0, dp(8), 0, dp(8)));
+
+        ImageView imageView = new ImageView(this);
+        imageView.setAdjustViewBounds(true);
+        imageView.setMaxHeight(dp(320));
+        imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        imageView.setVisibility(View.GONE);
+        imageBlock.addView(imageView, marginParams(
+                -1,
+                -2,
+                0,
+                0,
+                0,
+                allowDelete && image.id > 0 ? dp(10) : 0
+        ));
+
+        if (allowDelete && image.id > 0) {
+            Button deleteImageButton = new Button(this);
+            deleteImageButton.setText("删除这张图片");
+            styleDangerButton(deleteImageButton);
+            deleteImageButton.setOnClickListener(view -> confirmDeleteMistakeImage(
+                    mistakeId,
+                    image.id,
+                    status,
+                    deleteImageButton
+            ));
+            imageBlock.addView(deleteImageButton, marginParams(-1, dp(44), 0, 0, 0, 0));
+        }
+
+        container.addView(imageBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
+        loadDetailImage(image.imageUrl, imageView, imageStatus);
     }
 
     private void loadAiAnalysis(int mistakeId, TextView status, Button aiAnalysisButton) {
@@ -2579,6 +2674,48 @@ public class MainActivity extends ComponentActivity {
         return priority == null || priority.trim().isEmpty() ? "暂无" : priority.trim();
     }
 
+    private static boolean hasUsableImageReference(String value) {
+        if (value == null) {
+            return false;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String normalized = trimmed.toLowerCase(Locale.ROOT);
+        return !"null".equals(normalized)
+                && !"[]".equals(normalized)
+                && !"{}".equals(normalized);
+    }
+
+    private static String normalizeImageReference(String imageUrl, String imagePath) {
+        if (hasUsableImageReference(imageUrl)) {
+            return imageUrl.trim();
+        }
+        if (!hasUsableImageReference(imagePath)) {
+            return "";
+        }
+        String trimmedPath = imagePath.trim();
+        String lowerPath = trimmedPath.toLowerCase(Locale.ROOT);
+        if (trimmedPath.startsWith("/") || lowerPath.startsWith("http")) {
+            return trimmedPath;
+        }
+        return "/static/" + trimmedPath;
+    }
+
+    private List<MistakeImage> validMistakeImages(List<MistakeImage> images) {
+        List<MistakeImage> validImages = new ArrayList<>();
+        if (images == null) {
+            return validImages;
+        }
+        for (MistakeImage image : images) {
+            if (image != null && hasUsableImageReference(image.imageUrl)) {
+                validImages.add(image);
+            }
+        }
+        return validImages;
+    }
+
     @SuppressWarnings("deprecation")
     private void openImagePicker(int mistakeId, TextView status, Button uploadButton) {
         pendingImageUploadMistakeId = mistakeId;
@@ -2629,23 +2766,38 @@ public class MainActivity extends ComponentActivity {
     private void handleCameraResult(Boolean success) {
         int mistakeId = pendingImageUploadMistakeId;
         Uri imageUri = pendingCameraImageUri;
+        File imageFile = pendingCameraImageFile;
         pendingImageUploadMistakeId = -1;
         pendingCameraImageUri = null;
+        pendingCameraImageFile = null;
 
         if (!Boolean.TRUE.equals(success)) {
-            deletePendingCameraFile();
+            if (imageFile != null && imageFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                imageFile.delete();
+            }
             clearPendingImageUploadViews();
             return;
         }
 
         if (mistakeId <= 0 || imageUri == null) {
-            deletePendingCameraFile();
+            if (imageFile != null && imageFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                imageFile.delete();
+            }
             clearPendingImageUploadViews();
             Toast.makeText(this, "无法识别当前错题", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        uploadSelectedImage(mistakeId, imageUri);
+        List<CreateImageEditRequest> editRequests = new ArrayList<>();
+        editRequests.add(new CreateImageEditRequest(imageUri, "拍照图片", imageFile));
+        startUploadImageEditQueue(
+                mistakeId,
+                editRequests,
+                pendingImageUploadStatus,
+                pendingImageUploadButton
+        );
     }
 
     private File createCameraImageFile() throws IOException {
@@ -2711,6 +2863,55 @@ public class MainActivity extends ComponentActivity {
         });
     }
 
+    private void uploadEditedImages(
+            int mistakeId,
+            List<EditedImageUpload> images,
+            TextView status,
+            Button uploadButton
+    ) {
+        if (status != null) {
+            status.setTextColor(TEXT_SECONDARY);
+            status.setText(images.size() > 1 ? "上传 " + images.size() + " 张图片中..." : "上传中...");
+        }
+        if (uploadButton != null) {
+            uploadButton.setEnabled(false);
+            uploadButton.setText("上传中...");
+        }
+
+        executor.execute(() -> {
+            try {
+                for (EditedImageUpload image : images) {
+                    apiClient.uploadMistakeImage(mistakeId, image.uri);
+                }
+                runOnMain(() -> {
+                    for (EditedImageUpload image : images) {
+                        image.deleteTemporaryFiles();
+                    }
+                    Toast.makeText(this, images.size() > 1 ? "图片已上传" : "上传成功", Toast.LENGTH_SHORT).show();
+                    clearPendingImageUploadViews();
+                    showMistakeDetailPage(mistakeId, returnToReviewRecommendations, returnToProfile);
+                });
+            } catch (ApiException | IOException | JSONException exception) {
+                runOnMain(() -> {
+                    for (EditedImageUpload image : images) {
+                        image.deleteTemporaryFiles();
+                    }
+                    if (uploadButton != null) {
+                        uploadButton.setEnabled(true);
+                        uploadButton.setText(pendingImageUploadButtonText);
+                    }
+                    if (status != null) {
+                        status.setTextColor(ERROR);
+                        status.setText(readableMessage(exception));
+                    } else {
+                        Toast.makeText(this, readableMessage(exception), Toast.LENGTH_SHORT).show();
+                    }
+                    clearPendingImageUploadViews();
+                });
+            }
+        });
+    }
+
     private void clearPendingImageUploadViews() {
         pendingImageUploadStatus = null;
         pendingImageUploadButton = null;
@@ -2766,31 +2967,33 @@ public class MainActivity extends ComponentActivity {
             return;
         }
 
-        int addedCount = 0;
+        List<CreateImageEditRequest> editRequests = new ArrayList<>();
+        int remainingSlots = MAX_CREATE_IMAGES - pendingCreateMistakeImages.size();
         ClipData clipData = data.getClipData();
         if (clipData != null) {
             for (int index = 0; index < clipData.getItemCount(); index++) {
-                if (addPendingCreateImage(clipData.getItemAt(index).getUri(), "相册图片")) {
-                    addedCount++;
+                if (editRequests.size() >= remainingSlots) {
+                    break;
                 }
+                editRequests.add(new CreateImageEditRequest(clipData.getItemAt(index).getUri(), "相册图片", null));
             }
         } else if (data.getData() != null) {
-            if (addPendingCreateImage(data.getData(), "相册图片")) {
-                addedCount++;
+            if (remainingSlots > 0) {
+                editRequests.add(new CreateImageEditRequest(data.getData(), "相册图片", null));
             }
         }
 
         if (status != null) {
-            if (addedCount > 0) {
+            if (!editRequests.isEmpty()) {
                 status.setTextColor(GREEN_DARK);
-                status.setText("已添加 " + addedCount + " 张图片，保存时会压缩上传");
+                status.setText("请选择裁切范围，完成后加入预览");
             } else {
                 status.setTextColor(ERROR);
                 status.setText("没有可添加的图片，最多 " + MAX_CREATE_IMAGES + " 张");
             }
         }
-        renderCreateImagePreviews(status);
         clearPendingCreateImageViews();
+        startCreateImageEditQueue(editRequests, status);
     }
 
     private void restoreCreateImagePicker() {
@@ -2806,6 +3009,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void clearPendingCreateMistakeImage() {
+        clearPendingCreateImageEditQueue();
         pendingCreateMistakeImageUri = null;
         for (PendingMistakeImage image : pendingCreateMistakeImages) {
             image.deleteTemporaryFiles();
@@ -2817,6 +3021,10 @@ public class MainActivity extends ComponentActivity {
         pendingCreateCameraImageUri = null;
         pendingCreateCameraImageFile = null;
         clearPendingCreateImageViews();
+    }
+
+    private void clearPendingCreateImageEditQueue() {
+        // Image editing is modal; each pending source is cleaned when its dialog is canceled or completed.
     }
 
     private void openCreateCamera(TextView status, Button cameraButton) {
@@ -2875,13 +3083,14 @@ public class MainActivity extends ComponentActivity {
             return;
         }
 
-        boolean added = addPendingCreateImage(imageUri, "拍照图片", imageFile);
         if (status != null) {
-            status.setTextColor(added ? GREEN_DARK : ERROR);
-            status.setText(added ? "已添加拍照图片，可继续旋转或裁剪" : "无法添加图片，最多 " + MAX_CREATE_IMAGES + " 张");
+            status.setTextColor(GREEN_DARK);
+            status.setText("请选择裁切范围，完成后加入预览");
         }
-        renderCreateImagePreviews(status);
         clearPendingCreateImageViews();
+        List<CreateImageEditRequest> editRequests = new ArrayList<>();
+        editRequests.add(new CreateImageEditRequest(imageUri, "拍照图片", imageFile));
+        startCreateImageEditQueue(editRequests, status);
     }
 
     private void restoreCreateCameraButton() {
@@ -2896,11 +3105,315 @@ public class MainActivity extends ComponentActivity {
     }
 
     private boolean addPendingCreateImage(Uri uri, String sourceLabel, File sourceFile) {
+        return addPendingCreateImage(uri, sourceLabel, sourceFile, null);
+    }
+
+    private boolean addPendingCreateImage(Uri uri, String sourceLabel, File sourceFile, File generatedFile) {
         if (uri == null || pendingCreateMistakeImages.size() >= MAX_CREATE_IMAGES) {
+            if (generatedFile != null && generatedFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                generatedFile.delete();
+            }
+            if (sourceFile != null && sourceFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                sourceFile.delete();
+            }
             return false;
         }
-        pendingCreateMistakeImages.add(new PendingMistakeImage(uri, sourceLabel, sourceFile));
+        PendingMistakeImage image = new PendingMistakeImage(uri, sourceLabel, sourceFile);
+        if (generatedFile != null) {
+            image.generatedFiles.add(generatedFile);
+        }
+        pendingCreateMistakeImages.add(image);
         return true;
+    }
+
+    private void startCreateImageEditQueue(List<CreateImageEditRequest> editRequests, TextView status) {
+        if (editRequests == null || editRequests.isEmpty()) {
+            renderCreateImagePreviews(status);
+            return;
+        }
+        final int[] addedCount = {0};
+        startImageEditQueue(
+                editRequests,
+                status,
+                new ImageEditResultCallback() {
+                    @Override
+                    public void onImageEditCompleted(
+                            CreateImageEditRequest request,
+                            Uri finalUri,
+                            File generatedFile,
+                            boolean edited
+                    ) {
+                        String label = edited ? request.sourceLabel + "（已编辑）" : request.sourceLabel;
+                        if (addPendingCreateImage(finalUri, label, request.sourceFile, generatedFile)) {
+                            addedCount[0]++;
+                        }
+                    }
+
+                    @Override
+                    public void onImageEditCanceled(CreateImageEditRequest request) {
+                        request.deleteSourceFile();
+                    }
+                },
+                () -> {
+                    renderCreateImagePreviews(status);
+                    if (status != null && addedCount[0] > 0) {
+                        status.setTextColor(GREEN_DARK);
+                        status.setText("已确认 " + addedCount[0] + " 张图片，保存时会压缩上传");
+                    }
+                }
+        );
+    }
+
+    private void startUploadImageEditQueue(
+            int mistakeId,
+            List<CreateImageEditRequest> editRequests,
+            TextView status,
+            Button uploadButton
+    ) {
+        if (editRequests == null || editRequests.isEmpty()) {
+            clearPendingImageUploadViews();
+            return;
+        }
+
+        List<EditedImageUpload> editedUploads = new ArrayList<>();
+        if (status != null) {
+            status.setTextColor(TEXT_SECONDARY);
+            status.setText("请选择裁切范围，完成后上传");
+        }
+
+        startImageEditQueue(
+                editRequests,
+                status,
+                new ImageEditResultCallback() {
+                    @Override
+                    public void onImageEditCompleted(
+                            CreateImageEditRequest request,
+                            Uri finalUri,
+                            File generatedFile,
+                            boolean edited
+                    ) {
+                        editedUploads.add(new EditedImageUpload(finalUri, request.sourceFile, generatedFile));
+                    }
+
+                    @Override
+                    public void onImageEditCanceled(CreateImageEditRequest request) {
+                        request.deleteSourceFile();
+                    }
+                },
+                () -> {
+                    if (editedUploads.isEmpty()) {
+                        if (uploadButton != null) {
+                            uploadButton.setEnabled(true);
+                            uploadButton.setText(pendingImageUploadButtonText);
+                        }
+                        if (status != null) {
+                            status.setTextColor(TEXT_SECONDARY);
+                            status.setText("已取消图片上传");
+                        }
+                        clearPendingImageUploadViews();
+                        return;
+                    }
+                    uploadEditedImages(mistakeId, editedUploads, status, uploadButton);
+                }
+        );
+    }
+
+    private void startImageEditQueue(
+            List<CreateImageEditRequest> editRequests,
+            TextView status,
+            ImageEditResultCallback callback,
+            Runnable onComplete
+    ) {
+        showNextImageEditor(editRequests, 0, status, callback, onComplete);
+    }
+
+    private void showNextImageEditor(
+            List<CreateImageEditRequest> editRequests,
+            int index,
+            TextView status,
+            ImageEditResultCallback callback,
+        Runnable onComplete
+    ) {
+        if (index >= editRequests.size()) {
+            onComplete.run();
+            return;
+        }
+
+        CreateImageEditRequest request = editRequests.get(index);
+        int displayIndex = index + 1;
+        int total = editRequests.size();
+        if (status != null) {
+            status.setTextColor(TEXT_SECONDARY);
+            status.setText("正在编辑第 " + displayIndex + " / " + total + " 张图片");
+        }
+        showCreateImageEditor(
+                request,
+                displayIndex,
+                total,
+                callback,
+                () -> showNextImageEditor(editRequests, index + 1, status, callback, onComplete)
+        );
+    }
+
+    private void showCreateImageEditor(
+            CreateImageEditRequest request,
+            int displayIndex,
+            int total,
+            ImageEditResultCallback callback,
+            Runnable finishAction
+    ) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(false);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(18), dp(16), dp(16));
+        root.setBackgroundColor(SURFACE);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button cancelButton = new Button(this);
+        cancelButton.setText("取消");
+        styleSecondaryButton(cancelButton);
+        header.addView(cancelButton, new LinearLayout.LayoutParams(dp(82), dp(44)));
+
+        TextView title = text("编辑图片 " + displayIndex + " / " + total, 18, TEXT_PRIMARY);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button doneButton = new Button(this);
+        doneButton.setText("完成");
+        doneButton.setEnabled(false);
+        stylePrimaryButton(doneButton);
+        header.addView(doneButton, new LinearLayout.LayoutParams(dp(82), dp(44)));
+        root.addView(header, marginParams(-1, dp(44), 0, 0, 0, dp(10)));
+
+        TextView hint = text("拖动边框自由裁切；不调整直接完成会使用原图", 14, TEXT_SECONDARY);
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint, marginParams(-1, -2, 0, 0, 0, dp(10)));
+
+        ProgressBar progressBar = new ProgressBar(this);
+        root.addView(progressBar, marginParams(-1, dp(48), 0, dp(20), 0, dp(8)));
+
+        CreateImageEditorView editorView = new CreateImageEditorView(this);
+        editorView.setVisibility(View.GONE);
+        root.addView(editorView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
+        Button rotateButton = new Button(this);
+        rotateButton.setText("旋转 90°");
+        rotateButton.setEnabled(false);
+        styleSecondaryButton(rotateButton);
+        root.addView(rotateButton, marginParams(-1, dp(48), 0, dp(12), 0, 0));
+
+        final boolean[] handled = {false};
+        cancelButton.setOnClickListener(view -> {
+            handled[0] = true;
+            callback.onImageEditCanceled(request);
+            editorView.releaseBitmap();
+            dialog.dismiss();
+            finishAction.run();
+        });
+        dialog.setOnCancelListener(dialogInterface -> {
+            if (!handled[0]) {
+                handled[0] = true;
+                callback.onImageEditCanceled(request);
+                editorView.releaseBitmap();
+                finishAction.run();
+            }
+        });
+        rotateButton.setOnClickListener(view -> editorView.rotateClockwise());
+        doneButton.setOnClickListener(view -> {
+            handled[0] = true;
+            doneButton.setEnabled(false);
+            cancelButton.setEnabled(false);
+            rotateButton.setEnabled(false);
+            if (!editorView.hasEdits()) {
+                callback.onImageEditCompleted(request, request.uri, null, false);
+                editorView.releaseBitmap();
+                dialog.dismiss();
+                finishAction.run();
+                return;
+            }
+
+            Bitmap editedBitmap;
+            try {
+                editedBitmap = editorView.createEditedBitmap();
+            } catch (IllegalStateException exception) {
+                Toast.makeText(this, "无法生成编辑后的图片", Toast.LENGTH_SHORT).show();
+                callback.onImageEditCanceled(request);
+                editorView.releaseBitmap();
+                dialog.dismiss();
+                finishAction.run();
+                return;
+            }
+            executor.execute(() -> {
+                try {
+                    File editedFile = createEditedImageFile(editedBitmap);
+                    runOnMain(() -> {
+                        Uri editedUri = Uri.fromFile(editedFile);
+                        callback.onImageEditCompleted(request, editedUri, editedFile, true);
+                        editorView.releaseBitmap();
+                        dialog.dismiss();
+                        finishAction.run();
+                    });
+                } catch (IOException exception) {
+                    runOnMain(() -> {
+                        callback.onImageEditCanceled(request);
+                        Toast.makeText(this, "图片编辑失败：" + readableMessage(exception), Toast.LENGTH_SHORT).show();
+                        editorView.releaseBitmap();
+                        dialog.dismiss();
+                        finishAction.run();
+                    });
+                } finally {
+                    editedBitmap.recycle();
+                }
+            });
+        });
+
+        dialog.setContentView(root);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+
+        executor.execute(() -> {
+            try {
+                Bitmap bitmap = decodeScaledBitmap(request.uri, 2400);
+                runOnMain(() -> {
+                    if (handled[0] || !dialog.isShowing()) {
+                        bitmap.recycle();
+                        return;
+                    }
+                    progressBar.setVisibility(View.GONE);
+                    editorView.setBitmap(bitmap);
+                    editorView.setVisibility(View.VISIBLE);
+                    rotateButton.setEnabled(true);
+                    doneButton.setEnabled(true);
+                });
+            } catch (IOException exception) {
+                runOnMain(() -> {
+                    if (handled[0] || !dialog.isShowing()) {
+                        return;
+                    }
+                    handled[0] = true;
+                    callback.onImageEditCanceled(request);
+                    Toast.makeText(this, "图片读取失败：" + readableMessage(exception), Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                    finishAction.run();
+                });
+            }
+        });
     }
 
     private void renderCreateImagePreviews(TextView status) {
@@ -2926,7 +3439,7 @@ public class MainActivity extends ComponentActivity {
         applyCardStyle(card);
 
         TextView title = text(
-                "图片 " + (index + 1) + " · " + image.sourceLabel + image.editSummary(),
+                "图片 " + (index + 1) + " · " + image.sourceLabel,
                 14,
                 GREEN_DARK
         );
@@ -2935,34 +3448,12 @@ public class MainActivity extends ComponentActivity {
 
         ImageView preview = new ImageView(this);
         preview.setImageURI(image.uri);
-        preview.setScaleType(image.cropCenter ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setAdjustViewBounds(true);
-        preview.setRotation(image.rotationDegrees);
         card.addView(preview, marginParams(-1, dp(150), 0, dp(8), 0, dp(10)));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button rotateButton = new Button(this);
-        rotateButton.setText("旋转");
-        styleSecondaryButton(rotateButton);
-        rotateButton.setOnClickListener(view -> {
-            image.rotationDegrees = (image.rotationDegrees + 90) % 360;
-            renderCreateImagePreviews(status);
-        });
-        LinearLayout.LayoutParams rotateParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        actions.addView(rotateButton, rotateParams);
-
-        Button cropButton = new Button(this);
-        cropButton.setText(image.cropCenter ? "取消裁剪" : "居中裁剪");
-        styleSecondaryButton(cropButton);
-        cropButton.setOnClickListener(view -> {
-            image.cropCenter = !image.cropCenter;
-            renderCreateImagePreviews(status);
-        });
-        LinearLayout.LayoutParams cropParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        cropParams.setMargins(dp(8), 0, 0, 0);
-        actions.addView(cropButton, cropParams);
 
         Button deleteButton = new Button(this);
         deleteButton.setText("删除");
@@ -2972,9 +3463,10 @@ public class MainActivity extends ComponentActivity {
             image.deleteTemporaryFiles();
             renderCreateImagePreviews(status);
         });
-        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        deleteParams.setMargins(dp(8), 0, 0, 0);
-        actions.addView(deleteButton, deleteParams);
+        actions.addView(deleteButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+        ));
 
         card.addView(actions, marginParams(-1, dp(44), 0, 0, 0, 0));
         return card;
@@ -2991,9 +3483,23 @@ public class MainActivity extends ComponentActivity {
                 : "未添加图片");
     }
 
+    private File createEditedImageFile(Bitmap bitmap) throws IOException {
+        File directory = new File(getCacheDir(), "create_image_edits");
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new IOException("无法创建图片缓存");
+        }
+
+        File outputFile = File.createTempFile("mistake_create_edit_", ".jpg", directory);
+        try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, outputStream)) {
+                throw new IOException("图片编辑失败");
+            }
+        }
+        return outputFile;
+    }
+
     private Uri prepareImageForUpload(PendingMistakeImage image) throws IOException {
         Bitmap source = decodeScaledBitmap(image.uri, 1800);
-        Bitmap edited = applyImageEdits(source, image);
 
         File directory = new File(getCacheDir(), "upload_images");
         if (!directory.exists() && !directory.mkdirs()) {
@@ -3002,33 +3508,15 @@ public class MainActivity extends ComponentActivity {
 
         File outputFile = File.createTempFile("mistake_upload_", ".jpg", directory);
         try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
-            if (!edited.compress(Bitmap.CompressFormat.JPEG, 82, outputStream)) {
+            if (!source.compress(Bitmap.CompressFormat.JPEG, 82, outputStream)) {
                 throw new IOException("图片压缩失败");
             }
         } finally {
-            edited.recycle();
+            source.recycle();
         }
 
         image.generatedFiles.add(outputFile);
         return Uri.fromFile(outputFile);
-    }
-
-    private Bitmap applyImageEdits(Bitmap source, PendingMistakeImage image) {
-        Bitmap edited = source;
-        if (image.cropCenter) {
-            edited = centerCropSquare(edited);
-            if (edited != source) {
-                source.recycle();
-            }
-        }
-        if (image.rotationDegrees != 0) {
-            Bitmap rotated = rotateBitmap(edited, image.rotationDegrees);
-            if (rotated != edited) {
-                edited.recycle();
-            }
-            edited = rotated;
-        }
-        return edited;
     }
 
     private Bitmap decodeScaledBitmap(Uri uri, int maxSize) throws IOException {
@@ -3061,16 +3549,6 @@ public class MainActivity extends ComponentActivity {
             }
             return bitmap;
         }
-    }
-
-    private Bitmap centerCropSquare(Bitmap bitmap) {
-        int size = Math.min(bitmap.getWidth(), bitmap.getHeight());
-        if (size <= 0 || (bitmap.getWidth() == size && bitmap.getHeight() == size)) {
-            return bitmap;
-        }
-        int left = (bitmap.getWidth() - size) / 2;
-        int top = (bitmap.getHeight() - size) / 2;
-        return Bitmap.createBitmap(bitmap, left, top, size, size);
     }
 
     private Bitmap rotateBitmap(Bitmap bitmap, int degrees) {
@@ -3126,7 +3604,7 @@ public class MainActivity extends ComponentActivity {
     ) {
         String originalText = favoriteButton.getText().toString();
         favoriteButton.setEnabled(false);
-        favoriteButton.setText("保存中...");
+        favoriteButton.setText("★".equals(originalText) || "☆".equals(originalText) ? "..." : "保存中...");
         status.setTextColor(TEXT_SECONDARY);
         status.setText("正在更新重点题...");
 
@@ -3303,6 +3781,45 @@ public class MainActivity extends ComponentActivity {
         Button difficultyButton = difficultySelectorButton(detail.difficulty);
         form.addView(difficultyButton, marginParams(-1, dp(48), 0, 0, 0, dp(12)));
 
+        Button uploadImageButton = new Button(this);
+        uploadImageButton.setText("上传图片");
+        stylePrimaryButton(uploadImageButton);
+        uploadImageButton.setOnClickListener(view -> openImagePicker(detail.id, status, uploadImageButton));
+
+        Button cameraUploadButton = new Button(this);
+        cameraUploadButton.setText("拍照上传");
+        styleSecondaryButton(cameraUploadButton);
+        cameraUploadButton.setOnClickListener(view -> openCameraForUpload(detail.id, status, cameraUploadButton));
+
+        LinearLayout imageActions = new LinearLayout(this);
+        imageActions.setOrientation(LinearLayout.HORIZONTAL);
+        imageActions.addView(uploadImageButton, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams cameraParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        cameraParams.setMargins(dp(10), 0, 0, 0);
+        imageActions.addView(cameraUploadButton, cameraParams);
+
+        LinearLayout imageManageBlock = titledActionBlock("图片管理", "在编辑状态下上传或拍照补充错题图片");
+        imageManageBlock.addView(imageActions, marginParams(-1, dp(48), 0, dp(10), 0, 0));
+        form.addView(imageManageBlock, marginParams(-1, -2, 0, 0, 0, dp(10)));
+
+        List<MistakeImage> existingImages = validMistakeImages(detail.images);
+        if (existingImages.isEmpty()) {
+            form.addView(sectionBlock("已有图片", "暂无图片"),
+                    marginParams(-1, -2, 0, 0, 0, dp(10)));
+        } else {
+            for (int index = 0; index < existingImages.size(); index++) {
+                addMistakeImageBlock(
+                        form,
+                        detail.id,
+                        existingImages.get(index),
+                        index,
+                        existingImages.size(),
+                        status,
+                        true
+                );
+            }
+        }
+
         Button saveButton = new Button(this);
         saveButton.setText("保存");
         stylePrimaryButton(saveButton);
@@ -3330,6 +3847,8 @@ public class MainActivity extends ComponentActivity {
             knowledgePointInput.setEnabled(false);
             errorTagsInput.setEnabled(false);
             difficultyButton.setEnabled(false);
+            uploadImageButton.setEnabled(false);
+            cameraUploadButton.setEnabled(false);
             status.setTextColor(TEXT_SECONDARY);
             status.setText("保存中...");
 
@@ -3359,6 +3878,8 @@ public class MainActivity extends ComponentActivity {
                         knowledgePointInput.setEnabled(true);
                         errorTagsInput.setEnabled(true);
                         difficultyButton.setEnabled(true);
+                        uploadImageButton.setEnabled(true);
+                        cameraUploadButton.setEnabled(true);
                         status.setTextColor(ERROR);
                         status.setText(readableMessage(exception));
                     });
@@ -3370,6 +3891,11 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void loadDetailImage(String imageUrl, ImageView imageView, TextView imageStatus) {
+        if (!hasUsableImageReference(imageUrl)) {
+            imageStatus.setVisibility(View.GONE);
+            imageView.setVisibility(View.GONE);
+            return;
+        }
         executor.execute(() -> {
             try {
                 Bitmap bitmap = apiClient.loadBitmap(imageUrl);
@@ -4004,6 +4530,326 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private class CreateImageEditorView extends View {
+        private static final int TOUCH_NONE = 0;
+        private static final int TOUCH_MOVE = 1;
+        private static final int TOUCH_LEFT = 2;
+        private static final int TOUCH_TOP = 4;
+        private static final int TOUCH_RIGHT = 8;
+        private static final int TOUCH_BOTTOM = 16;
+
+        private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint overlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cropStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF imageBounds = new RectF();
+        private final RectF cropRect = new RectF();
+        private final RectF mappedCropRect = new RectF();
+        private Bitmap bitmap;
+        private int touchMode = TOUCH_NONE;
+        private float lastTouchX;
+        private float lastTouchY;
+        private boolean cropChanged;
+        private boolean rotated;
+
+        CreateImageEditorView(Context context) {
+            super(context);
+            setBackgroundColor(Color.rgb(17, 24, 39));
+            overlayPaint.setColor(withAlpha(Color.BLACK, 138));
+            cropStrokePaint.setStyle(Paint.Style.STROKE);
+            cropStrokePaint.setStrokeWidth(dp(2));
+            cropStrokePaint.setColor(Color.WHITE);
+            gridPaint.setStyle(Paint.Style.STROKE);
+            gridPaint.setStrokeWidth(dp(1));
+            gridPaint.setColor(withAlpha(Color.WHITE, 150));
+            handlePaint.setStyle(Paint.Style.STROKE);
+            handlePaint.setStrokeWidth(dp(4));
+            handlePaint.setStrokeCap(Paint.Cap.SQUARE);
+            handlePaint.setColor(GREEN_SOFT);
+        }
+
+        void setBitmap(Bitmap bitmap) {
+            releaseBitmap();
+            this.bitmap = bitmap;
+            resetCropRect();
+            invalidate();
+        }
+
+        void rotateClockwise() {
+            if (bitmap == null) {
+                return;
+            }
+            Bitmap rotatedBitmap = rotateBitmap(bitmap, 90);
+            if (rotatedBitmap != bitmap) {
+                bitmap.recycle();
+            }
+            bitmap = rotatedBitmap;
+            rotated = true;
+            resetCropRect();
+            invalidate();
+        }
+
+        boolean hasEdits() {
+            return rotated || cropChanged;
+        }
+
+        Bitmap createEditedBitmap() {
+            if (bitmap == null) {
+                throw new IllegalStateException("No bitmap");
+            }
+            int left = Math.max(0, Math.min(bitmap.getWidth() - 1, Math.round(cropRect.left)));
+            int top = Math.max(0, Math.min(bitmap.getHeight() - 1, Math.round(cropRect.top)));
+            int right = Math.max(left + 1, Math.min(bitmap.getWidth(), Math.round(cropRect.right)));
+            int bottom = Math.max(top + 1, Math.min(bitmap.getHeight(), Math.round(cropRect.bottom)));
+            return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top);
+        }
+
+        void releaseBitmap() {
+            if (bitmap != null && !bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+            bitmap = null;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (bitmap == null) {
+                return;
+            }
+            updateImageBounds();
+            canvas.drawBitmap(bitmap, null, imageBounds, imagePaint);
+            mapCropRect();
+            drawCropOverlay(canvas);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (bitmap == null) {
+                return false;
+            }
+            updateImageBounds();
+            mapCropRect();
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchMode = hitTest(event.getX(), event.getY());
+                    lastTouchX = event.getX();
+                    lastTouchY = event.getY();
+                    return touchMode != TOUCH_NONE;
+                case MotionEvent.ACTION_MOVE:
+                    if (touchMode == TOUCH_NONE) {
+                        return false;
+                    }
+                    moveCrop(event.getX(), event.getY());
+                    lastTouchX = event.getX();
+                    lastTouchY = event.getY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    touchMode = TOUCH_NONE;
+                    return true;
+                default:
+                    return super.onTouchEvent(event);
+            }
+        }
+
+        private void resetCropRect() {
+            if (bitmap == null) {
+                cropRect.setEmpty();
+                return;
+            }
+            cropRect.set(0, 0, bitmap.getWidth(), bitmap.getHeight());
+        }
+
+        private void updateImageBounds() {
+            if (bitmap == null || getWidth() <= 0 || getHeight() <= 0) {
+                imageBounds.setEmpty();
+                return;
+            }
+            float availableWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+            float availableHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+            float scale = Math.min(availableWidth / bitmap.getWidth(), availableHeight / bitmap.getHeight());
+            float width = bitmap.getWidth() * scale;
+            float height = bitmap.getHeight() * scale;
+            float left = getPaddingLeft() + (availableWidth - width) / 2f;
+            float top = getPaddingTop() + (availableHeight - height) / 2f;
+            imageBounds.set(left, top, left + width, top + height);
+        }
+
+        private void mapCropRect() {
+            if (bitmap == null || imageBounds.isEmpty()) {
+                mappedCropRect.setEmpty();
+                return;
+            }
+            float scaleX = imageBounds.width() / bitmap.getWidth();
+            float scaleY = imageBounds.height() / bitmap.getHeight();
+            mappedCropRect.set(
+                    imageBounds.left + cropRect.left * scaleX,
+                    imageBounds.top + cropRect.top * scaleY,
+                    imageBounds.left + cropRect.right * scaleX,
+                    imageBounds.top + cropRect.bottom * scaleY
+            );
+        }
+
+        private void drawCropOverlay(Canvas canvas) {
+            canvas.drawRect(imageBounds.left, imageBounds.top, imageBounds.right, mappedCropRect.top, overlayPaint);
+            canvas.drawRect(imageBounds.left, mappedCropRect.bottom, imageBounds.right, imageBounds.bottom, overlayPaint);
+            canvas.drawRect(imageBounds.left, mappedCropRect.top, mappedCropRect.left, mappedCropRect.bottom, overlayPaint);
+            canvas.drawRect(mappedCropRect.right, mappedCropRect.top, imageBounds.right, mappedCropRect.bottom, overlayPaint);
+
+            canvas.drawRect(mappedCropRect, cropStrokePaint);
+            float thirdWidth = mappedCropRect.width() / 3f;
+            float thirdHeight = mappedCropRect.height() / 3f;
+            canvas.drawLine(mappedCropRect.left + thirdWidth, mappedCropRect.top, mappedCropRect.left + thirdWidth,
+                    mappedCropRect.bottom, gridPaint);
+            canvas.drawLine(mappedCropRect.left + thirdWidth * 2f, mappedCropRect.top,
+                    mappedCropRect.left + thirdWidth * 2f, mappedCropRect.bottom, gridPaint);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.top + thirdHeight, mappedCropRect.right,
+                    mappedCropRect.top + thirdHeight, gridPaint);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.top + thirdHeight * 2f, mappedCropRect.right,
+                    mappedCropRect.top + thirdHeight * 2f, gridPaint);
+
+            float handle = dp(26);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.top, mappedCropRect.left + handle,
+                    mappedCropRect.top, handlePaint);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.top, mappedCropRect.left,
+                    mappedCropRect.top + handle, handlePaint);
+            canvas.drawLine(mappedCropRect.right, mappedCropRect.top, mappedCropRect.right - handle,
+                    mappedCropRect.top, handlePaint);
+            canvas.drawLine(mappedCropRect.right, mappedCropRect.top, mappedCropRect.right,
+                    mappedCropRect.top + handle, handlePaint);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.bottom, mappedCropRect.left + handle,
+                    mappedCropRect.bottom, handlePaint);
+            canvas.drawLine(mappedCropRect.left, mappedCropRect.bottom, mappedCropRect.left,
+                    mappedCropRect.bottom - handle, handlePaint);
+            canvas.drawLine(mappedCropRect.right, mappedCropRect.bottom, mappedCropRect.right - handle,
+                    mappedCropRect.bottom, handlePaint);
+            canvas.drawLine(mappedCropRect.right, mappedCropRect.bottom, mappedCropRect.right,
+                    mappedCropRect.bottom - handle, handlePaint);
+        }
+
+        private int hitTest(float x, float y) {
+            float touchSlop = dp(28);
+            int mode = TOUCH_NONE;
+            if (Math.abs(x - mappedCropRect.left) <= touchSlop) {
+                mode |= TOUCH_LEFT;
+            }
+            if (Math.abs(x - mappedCropRect.right) <= touchSlop) {
+                mode |= TOUCH_RIGHT;
+            }
+            if (Math.abs(y - mappedCropRect.top) <= touchSlop) {
+                mode |= TOUCH_TOP;
+            }
+            if (Math.abs(y - mappedCropRect.bottom) <= touchSlop) {
+                mode |= TOUCH_BOTTOM;
+            }
+            RectF expanded = new RectF(mappedCropRect);
+            expanded.inset(-touchSlop, -touchSlop);
+            if (mode != TOUCH_NONE && expanded.contains(x, y)) {
+                return mode;
+            }
+            if (mappedCropRect.contains(x, y)) {
+                return TOUCH_MOVE;
+            }
+            return TOUCH_NONE;
+        }
+
+        private void moveCrop(float x, float y) {
+            if (bitmap == null || imageBounds.isEmpty()) {
+                return;
+            }
+            float dx = (x - lastTouchX) * bitmap.getWidth() / imageBounds.width();
+            float dy = (y - lastTouchY) * bitmap.getHeight() / imageBounds.height();
+            RectF next = new RectF(cropRect);
+            if (touchMode == TOUCH_MOVE) {
+                next.offset(dx, dy);
+                if (next.left < 0) {
+                    next.offset(-next.left, 0);
+                }
+                if (next.top < 0) {
+                    next.offset(0, -next.top);
+                }
+                if (next.right > bitmap.getWidth()) {
+                    next.offset(bitmap.getWidth() - next.right, 0);
+                }
+                if (next.bottom > bitmap.getHeight()) {
+                    next.offset(0, bitmap.getHeight() - next.bottom);
+                }
+            } else {
+                if ((touchMode & TOUCH_LEFT) != 0) {
+                    next.left += dx;
+                }
+                if ((touchMode & TOUCH_RIGHT) != 0) {
+                    next.right += dx;
+                }
+                if ((touchMode & TOUCH_TOP) != 0) {
+                    next.top += dy;
+                }
+                if ((touchMode & TOUCH_BOTTOM) != 0) {
+                    next.bottom += dy;
+                }
+                clampResizeRect(next);
+            }
+            if (!rectEquals(cropRect, next)) {
+                cropRect.set(next);
+                cropChanged = true;
+                invalidate();
+            }
+        }
+
+        private void clampResizeRect(RectF rect) {
+            float minWidth = Math.min(bitmap.getWidth(), Math.max(40f, dp(56) * bitmap.getWidth() / imageBounds.width()));
+            float minHeight = Math.min(bitmap.getHeight(), Math.max(40f, dp(56) * bitmap.getHeight() / imageBounds.height()));
+
+            rect.left = Math.max(0, Math.min(rect.left, bitmap.getWidth()));
+            rect.right = Math.max(0, Math.min(rect.right, bitmap.getWidth()));
+            rect.top = Math.max(0, Math.min(rect.top, bitmap.getHeight()));
+            rect.bottom = Math.max(0, Math.min(rect.bottom, bitmap.getHeight()));
+
+            if (rect.width() < minWidth) {
+                if ((touchMode & TOUCH_LEFT) != 0) {
+                    rect.left = rect.right - minWidth;
+                } else {
+                    rect.right = rect.left + minWidth;
+                }
+            }
+            if (rect.height() < minHeight) {
+                if ((touchMode & TOUCH_TOP) != 0) {
+                    rect.top = rect.bottom - minHeight;
+                } else {
+                    rect.bottom = rect.top + minHeight;
+                }
+            }
+
+            if (rect.left < 0) {
+                rect.left = 0;
+            }
+            if (rect.top < 0) {
+                rect.top = 0;
+            }
+            if (rect.right > bitmap.getWidth()) {
+                rect.right = bitmap.getWidth();
+            }
+            if (rect.bottom > bitmap.getHeight()) {
+                rect.bottom = bitmap.getHeight();
+            }
+            if (rect.right <= rect.left) {
+                rect.right = Math.min(bitmap.getWidth(), rect.left + minWidth);
+            }
+            if (rect.bottom <= rect.top) {
+                rect.bottom = Math.min(bitmap.getHeight(), rect.top + minHeight);
+            }
+        }
+
+        private boolean rectEquals(RectF first, RectF second) {
+            return Math.abs(first.left - second.left) < 0.5f
+                    && Math.abs(first.top - second.top) < 0.5f
+                    && Math.abs(first.right - second.right) < 0.5f
+                    && Math.abs(first.bottom - second.bottom) < 0.5f;
+        }
+    }
+
     private String readableMessage(Exception exception) {
         if (exception instanceof IOException) {
             return "网络异常，请稍后重试";
@@ -4022,39 +4868,69 @@ public class MainActivity extends ComponentActivity {
         void onNameConfirmed(String name);
     }
 
-    private static class PendingMistakeImage {
+    private interface ImageEditResultCallback {
+        void onImageEditCompleted(
+                CreateImageEditRequest request,
+                Uri finalUri,
+                File generatedFile,
+                boolean edited
+        );
+
+        void onImageEditCanceled(CreateImageEditRequest request);
+    }
+
+    private static class CreateImageEditRequest {
         final Uri uri;
         final String sourceLabel;
         final File sourceFile;
-        final List<File> generatedFiles = new ArrayList<>();
-        int rotationDegrees;
-        boolean cropCenter;
 
-        PendingMistakeImage(Uri uri, String sourceLabel, File sourceFile) {
+        CreateImageEditRequest(Uri uri, String sourceLabel, File sourceFile) {
             this.uri = uri;
             this.sourceLabel = sourceLabel;
             this.sourceFile = sourceFile;
         }
 
-        String editSummary() {
-            List<String> edits = new ArrayList<>();
-            if (rotationDegrees != 0) {
-                edits.add("旋转 " + rotationDegrees + "°");
+        void deleteSourceFile() {
+            if (sourceFile != null && sourceFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                sourceFile.delete();
             }
-            if (cropCenter) {
-                edits.add("已裁剪");
+        }
+    }
+
+    private static class EditedImageUpload {
+        final Uri uri;
+        final File sourceFile;
+        final File generatedFile;
+
+        EditedImageUpload(Uri uri, File sourceFile, File generatedFile) {
+            this.uri = uri;
+            this.sourceFile = sourceFile;
+            this.generatedFile = generatedFile;
+        }
+
+        void deleteTemporaryFiles() {
+            if (sourceFile != null && sourceFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                sourceFile.delete();
             }
-            if (edits.isEmpty()) {
-                return "";
+            if (generatedFile != null && generatedFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                generatedFile.delete();
             }
-            StringBuilder builder = new StringBuilder(" · ");
-            for (int index = 0; index < edits.size(); index++) {
-                if (index > 0) {
-                    builder.append(" · ");
-                }
-                builder.append(edits.get(index));
-            }
-            return builder.toString();
+        }
+    }
+
+    private static class PendingMistakeImage {
+        final Uri uri;
+        final String sourceLabel;
+        final File sourceFile;
+        final List<File> generatedFiles = new ArrayList<>();
+
+        PendingMistakeImage(Uri uri, String sourceLabel, File sourceFile) {
+            this.uri = uri;
+            this.sourceLabel = sourceLabel;
+            this.sourceFile = sourceFile;
         }
 
         void deleteTemporaryFiles() {
@@ -4386,9 +5262,14 @@ public class MainActivity extends ComponentActivity {
     private static class ApiClient {
         private static final String PREFS_NAME = "api_session";
         private static final String PREF_COOKIE = "cookie";
+        private static final String COOKIE_KEY_ALIAS = "mistake_api_cookie_key";
+        private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
+        private static final String COOKIE_CIPHER = "AES/GCM/NoPadding";
+        private static final int GCM_TAG_LENGTH_BITS = 128;
 
         private final Context appContext;
         private final SharedPreferences preferences;
+        private String inMemoryCookie = "";
 
         ApiClient(Context context) {
             appContext = context.getApplicationContext();
@@ -4447,8 +5328,11 @@ public class MainActivity extends ComponentActivity {
         }
 
         void logout() throws IOException, JSONException, ApiException {
-            request("POST", "/api/logout", null);
-            logoutClearSession();
+            try {
+                request("POST", "/api/logout", null);
+            } finally {
+                logoutClearSession();
+            }
         }
 
         void createNotebook(String name) throws IOException, JSONException, ApiException {
@@ -4557,7 +5441,7 @@ public class MainActivity extends ComponentActivity {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
 
-            String cookie = preferences.getString(PREF_COOKIE, "");
+            String cookie = readSessionCookie();
             if (cookie != null && !cookie.isEmpty()) {
                 connection.setRequestProperty("Cookie", cookie);
             }
@@ -4665,15 +5549,10 @@ public class MainActivity extends ComponentActivity {
                     content = item.optString("answer", "");
                 }
 
-                String imageUrl = item.optString("image_url", "");
-                if (imageUrl.isEmpty()) {
-                    String imagePath = item.optString("image_path", "");
-                    if (!imagePath.isEmpty()) {
-                        imageUrl = imagePath.startsWith("/") || imagePath.startsWith("http")
-                                ? imagePath
-                                : "/static/" + imagePath;
-                    }
-                }
+                String imageUrl = normalizeImageReference(
+                        item.optString("image_url", ""),
+                        item.optString("image_path", "")
+                );
 
                 int mistakeId = item.optInt("id", item.optInt("mistake_id"));
                 boolean hasForgettingProbability = hasValue(item, "forgetting_probability");
@@ -4803,15 +5682,10 @@ public class MainActivity extends ComponentActivity {
                 content = data.optString("answer", "");
             }
 
-            String imageUrl = data.optString("image_url", "");
-            if (imageUrl.isEmpty()) {
-                String imagePath = data.optString("image_path", "");
-                if (!imagePath.isEmpty()) {
-                    imageUrl = imagePath.startsWith("/") || imagePath.startsWith("http")
-                            ? imagePath
-                            : "/static/" + imagePath;
-                }
-            }
+            String imageUrl = normalizeImageReference(
+                    data.optString("image_url", ""),
+                    data.optString("image_path", "")
+            );
 
             List<MistakeImage> images = new ArrayList<>();
             JSONArray imageArray = data.optJSONArray("images");
@@ -4821,21 +5695,16 @@ public class MainActivity extends ComponentActivity {
                     if (imageItem == null) {
                         continue;
                     }
-                    String itemUrl = imageItem.optString("image_url", "");
-                    if (itemUrl.isEmpty()) {
-                        String imagePath = imageItem.optString("image_path", "");
-                        if (!imagePath.isEmpty()) {
-                            itemUrl = imagePath.startsWith("/") || imagePath.startsWith("http")
-                                    ? imagePath
-                                    : "/static/" + imagePath;
-                        }
-                    }
-                    if (!itemUrl.isEmpty()) {
+                    String itemUrl = normalizeImageReference(
+                            imageItem.optString("image_url", ""),
+                            imageItem.optString("image_path", "")
+                    );
+                    if (hasUsableImageReference(itemUrl)) {
                         images.add(new MistakeImage(imageItem.optInt("id"), itemUrl));
                     }
                 }
             }
-            if (images.isEmpty() && !imageUrl.isEmpty()) {
+            if (images.isEmpty() && hasUsableImageReference(imageUrl)) {
                 images.add(new MistakeImage(-1, imageUrl));
             }
 
@@ -4882,7 +5751,7 @@ public class MainActivity extends ComponentActivity {
             HttpURLConnection connection = (HttpURLConnection) new URL(normalizeAssetUrl(rawUrl)).openConnection();
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(15000);
-            String cookie = preferences.getString(PREF_COOKIE, "");
+            String cookie = readSessionCookie();
             if (cookie != null && !cookie.isEmpty()) {
                 connection.setRequestProperty("Cookie", cookie);
             }
@@ -4962,7 +5831,7 @@ public class MainActivity extends ComponentActivity {
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(15000);
             connection.setRequestProperty("Accept", "application/json");
-            String cookie = preferences.getString(PREF_COOKIE, "");
+            String cookie = readSessionCookie();
             if (cookie != null && !cookie.isEmpty()) {
                 connection.setRequestProperty("Cookie", cookie);
             }
@@ -5091,12 +5960,104 @@ public class MainActivity extends ComponentActivity {
             }
 
             if (!cookiePairs.isEmpty()) {
-                preferences.edit().putString(PREF_COOKIE, joinCookies(cookiePairs)).apply();
+                storeSessionCookie(joinCookies(cookiePairs));
             }
         }
 
         void logoutClearSession() {
+            inMemoryCookie = "";
             preferences.edit().remove(PREF_COOKIE).apply();
+        }
+
+        private String readSessionCookie() {
+            if (inMemoryCookie != null && !inMemoryCookie.isEmpty()) {
+                return inMemoryCookie;
+            }
+
+            String storedCookie = preferences.getString(PREF_COOKIE, "");
+            if (storedCookie == null || storedCookie.isEmpty()) {
+                return "";
+            }
+
+            if (!storedCookie.contains(".")) {
+                storeSessionCookie(storedCookie);
+                return storedCookie;
+            }
+
+            try {
+                return decryptCookie(storedCookie);
+            } catch (GeneralSecurityException | IOException | IllegalArgumentException exception) {
+                logoutClearSession();
+                return "";
+            }
+        }
+
+        private void storeSessionCookie(String cookie) {
+            inMemoryCookie = cookie == null ? "" : cookie;
+            if (inMemoryCookie.isEmpty()) {
+                logoutClearSession();
+                return;
+            }
+
+            try {
+                preferences.edit().putString(PREF_COOKIE, encryptCookie(inMemoryCookie)).apply();
+            } catch (GeneralSecurityException | IOException exception) {
+                preferences.edit().remove(PREF_COOKIE).apply();
+            }
+        }
+
+        private String encryptCookie(String cookie) throws GeneralSecurityException, IOException {
+            Cipher cipher = Cipher.getInstance(COOKIE_CIPHER);
+            cipher.init(Cipher.ENCRYPT_MODE, cookieSecretKey());
+            byte[] encrypted = cipher.doFinal(cookie.getBytes(StandardCharsets.UTF_8));
+            return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
+                    + "."
+                    + Base64.encodeToString(encrypted, Base64.NO_WRAP);
+        }
+
+        private String decryptCookie(String value) throws GeneralSecurityException, IOException {
+            String[] parts = value.split("\\.", 2);
+            if (parts.length != 2) {
+                throw new GeneralSecurityException("Invalid encrypted cookie");
+            }
+
+            byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
+            byte[] encrypted = Base64.decode(parts[1], Base64.NO_WRAP);
+            Cipher cipher = Cipher.getInstance(COOKIE_CIPHER);
+            cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    cookieSecretKey(),
+                    new GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
+            );
+            return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+        }
+
+        private SecretKey cookieSecretKey() throws GeneralSecurityException, IOException {
+            KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
+            keyStore.load(null);
+            if (!keyStore.containsAlias(COOKIE_KEY_ALIAS)) {
+                KeyGenerator keyGenerator = KeyGenerator.getInstance(
+                        KeyProperties.KEY_ALGORITHM_AES,
+                        KEYSTORE_PROVIDER
+                );
+                keyGenerator.init(
+                        new KeyGenParameterSpec.Builder(
+                                COOKIE_KEY_ALIAS,
+                                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+                        )
+                                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                                .setRandomizedEncryptionRequired(true)
+                                .build()
+                );
+                keyGenerator.generateKey();
+            }
+
+            KeyStore.Entry entry = keyStore.getEntry(COOKIE_KEY_ALIAS, null);
+            if (!(entry instanceof KeyStore.SecretKeyEntry)) {
+                throw new GeneralSecurityException("Invalid cookie key");
+            }
+            return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
         }
 
         private String joinCookies(List<String> cookiePairs) {

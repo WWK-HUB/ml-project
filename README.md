@@ -1,6 +1,6 @@
 # 智能复习系统
 
-一个基于 Flask 的错题复习系统，包含网页端、后端 API 和 Android WebView App。系统支持用户登录、错题本管理、错题详情、复习记录、图片上传，以及基于遗忘概率的今日推荐复习。
+一个基于 Flask 的错题复习系统，包含网页端、后端 API 和 Android 原生 App。系统支持用户登录、错题本管理、错题详情、复习记录、图片上传，以及基于遗忘概率的今日推荐复习。
 
 ## 功能概览
 
@@ -18,7 +18,7 @@
 - Jinja2
 - Werkzeug Security
 - scikit-learn
-- Android WebView
+- Android 原生 API 客户端
 
 ## 项目结构
 
@@ -45,7 +45,7 @@
 │  ├─ routes/                     # 网页端路由
 │  ├─ templates/                  # Jinja2 模板
 │  └─ static/                     # CSS、上传图片等静态资源
-└─ android-app/                   # Android WebView App
+└─ android-app/                   # Android 原生 API App
 ```
 
 ## 本地运行网页端
@@ -127,9 +127,9 @@ gunicorn app:app
 
 ## Android App
 
-`android-app/` 目前仍是 Android WebView 壳，启动后加载已部署的 Render 网站地址。此次结构迁移没有修改 Android App 功能，也没有更换 Render 网站地址。
+`android-app/` 是 Android 原生 API 客户端，启动后直接调用已部署的 Render 后端 API。
 
-后续如果要改成原生 API 客户端，可以调用后端 `/api` 接口；当前 API 登录态使用 Flask session cookie，原生客户端需要保存并携带 cookie。
+当前 API 登录态使用 Flask session cookie，App 会保存并携带 cookie。默认 API 地址在 `android-app/app/build.gradle` 的 `BuildConfig.API_BASE_URL` 中配置。
 
 ## 核心页面
 

@@ -1,10 +1,7 @@
 from functools import wraps
-from pathlib import Path
-from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request, session, url_for
 from werkzeug.exceptions import HTTPException
-from werkzeug.utils import secure_filename
 
 from backend.services.analysis_service import generate_rule_based_ai_analysis
 from backend.services.memory_service import calculate_forgetting_probability
@@ -32,11 +29,15 @@ from backend.services.mistake_service import (
     update_mistake as update_mistake_service,
 )
 from backend.services.recommend_service import get_today_recommendations
+from backend.services.upload_service import (
+    delete_uploaded_image_file,
+    save_uploaded_image,
+    validate_uploaded_image_file,
+)
 from backend.services.user_service import create_user, get_user_by_id, username_exists, verify_user
 
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
-ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
 
 def _success(data=None, status_code: int = 200):
@@ -285,31 +286,8 @@ def _get_optional_text_field(data, *names):
     return None
 
 
-def _get_image_extension(filename: str) -> str:
-    safe_name = secure_filename(filename or "")
-    extension = Path(safe_name).suffix.lower()
-    if not extension:
-        extension = Path(filename or "").suffix.lower()
-    return extension
-
-
 def _save_uploaded_image(uploaded_file) -> str:
-    extension = _get_image_extension(uploaded_file.filename or "")
-    if extension not in ALLOWED_IMAGE_EXTENSIONS:
-        raise ValueError("仅支持 png、jpg、jpeg、gif、webp 图片格式")
-
-    upload_dir = Path(
-        current_app.config.get(
-            "UPLOAD_FOLDER",
-            Path(current_app.static_folder or "") / "uploads",
-        )
-    )
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    filename = f"{uuid4().hex}{extension}"
-    saved_path = upload_dir / filename
-    uploaded_file.save(saved_path)
-    return f"uploads/{filename}"
+    return save_uploaded_image(uploaded_file, current_app.config["UPLOAD_FOLDER"])
 
 
 def _uploaded_image_files():
@@ -321,9 +299,7 @@ def _uploaded_image_files():
 
 def _validate_uploaded_image_files(uploaded_files):
     for uploaded_file in uploaded_files:
-        extension = _get_image_extension(uploaded_file.filename or "")
-        if extension not in ALLOWED_IMAGE_EXTENSIONS:
-            raise ValueError("仅支持 png、jpg、jpeg、gif、webp 图片格式")
+        validate_uploaded_image_file(uploaded_file)
 
 
 def _current_user():
@@ -563,6 +539,8 @@ def create_mistake(current_user, notebook_id: int):
         return _error("题目内容不能为空", 400)
     if not content:
         return _error("正确答案或解析不能为空", 400)
+    if image_path:
+        return _error("请通过图片上传接口上传图片", 400)
 
     try:
         mistake_id = create_mistake_service(
@@ -729,15 +707,18 @@ def upload_mistake_image(current_user, mistake_id: int):
     except ValueError as exc:
         return _error(str(exc), 400)
 
-    uploaded_images = []
+    uploaded_image_ids = []
     for uploaded_file in uploaded_files:
         image_path = _save_uploaded_image(uploaded_file)
         image_id = update_mistake_image(mistake_id, current_user.id, image_path)
         if not image_id:
+            delete_uploaded_image_file(image_path, current_app.config["UPLOAD_FOLDER"])
             return _error("错题不存在或无权访问", 404)
-        uploaded_images.extend(list_mistake_images(mistake_id, current_user.id)[-1:])
+        uploaded_image_ids.append(image_id)
 
     all_images = list_mistake_images(mistake_id, current_user.id)
+    uploaded_image_id_set = set(uploaded_image_ids)
+    uploaded_images = [image for image in all_images if image["id"] in uploaded_image_id_set]
     first_image = uploaded_images[0] if uploaded_images else None
     return _success(
         {

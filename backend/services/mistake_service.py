@@ -7,6 +7,7 @@ from backend.models.mistake import Mistake
 from backend.models.notebook import Notebook
 from backend.models.review_history import ReviewHistory
 from backend.services.memory_service import calculate_forgetting_probability
+from backend.services.upload_service import delete_uploaded_image_file
 
 
 MISTAKE_SORTS = {
@@ -123,6 +124,39 @@ def _forgetting_probability(mistake: Mistake) -> float:
         )
     except Exception:
         return 0.0
+
+
+def _unreferenced_image_paths(cur: sqlite3.Cursor, image_paths: List[str]) -> List[str]:
+    unreferenced_paths = []
+    for image_path in sorted({path for path in image_paths if path}):
+        cur.execute(
+            """
+            SELECT
+                (
+                    SELECT COUNT(*)
+                    FROM mistake_image
+                    WHERE image_path = ?
+                ) +
+                (
+                    SELECT COUNT(*)
+                    FROM mistake
+                    WHERE image_path = ?
+                ) AS reference_count
+            """,
+            (image_path, image_path),
+        )
+        row = cur.fetchone()
+        if row is not None and int(row["reference_count"]) == 0:
+            unreferenced_paths.append(image_path)
+    return unreferenced_paths
+
+
+def _delete_uploaded_image_files(image_paths: List[str]) -> None:
+    for image_path in image_paths:
+        try:
+            delete_uploaded_image_file(image_path)
+        except OSError:
+            pass
 
 
 def init_db() -> None:
@@ -409,6 +443,7 @@ def update_notebook(notebook_id: int, user_id: int, name: str) -> bool:
 
 def delete_notebook(notebook_id: int, user_id: int) -> bool:
     conn = get_connection()
+    image_paths_to_delete: List[str] = []
     try:
         cur = conn.cursor()
         cur.execute("BEGIN")
@@ -427,7 +462,36 @@ def delete_notebook(notebook_id: int, user_id: int) -> bool:
 
         cur.execute(
             """
+            SELECT image_path
+            FROM mistake
+            WHERE notebook_id = ?
+              AND image_path IS NOT NULL
+              AND image_path != ''
+            UNION
+            SELECT mi.image_path
+            FROM mistake_image AS mi
+            JOIN mistake AS m
+              ON m.id = mi.mistake_id
+            WHERE m.notebook_id = ?
+            """,
+            (notebook_id, notebook_id),
+        )
+        affected_image_paths = [row["image_path"] for row in cur.fetchall()]
+
+        cur.execute(
+            """
             DELETE FROM review_history
+            WHERE mistake_id IN (
+                SELECT id
+                FROM mistake
+                WHERE notebook_id = ?
+            )
+            """,
+            (notebook_id,),
+        )
+        cur.execute(
+            """
+            DELETE FROM mistake_image
             WHERE mistake_id IN (
                 SELECT id
                 FROM mistake
@@ -446,7 +510,11 @@ def delete_notebook(notebook_id: int, user_id: int) -> bool:
             (notebook_id, user_id),
         )
         deleted = cur.rowcount > 0
+        if deleted:
+            image_paths_to_delete = _unreferenced_image_paths(cur, affected_image_paths)
         conn.commit()
+        if image_paths_to_delete:
+            _delete_uploaded_image_files(image_paths_to_delete)
         return deleted
     except Exception:
         conn.rollback()
@@ -934,12 +1002,13 @@ def add_mistake_image(mistake_id: int, user_id: int, image_path: str) -> Optiona
         conn.close()
 
 
-def update_mistake_image(mistake_id: int, user_id: int, image_path: str) -> bool:
-    return add_mistake_image(mistake_id, user_id, image_path) is not None
+def update_mistake_image(mistake_id: int, user_id: int, image_path: str) -> Optional[int]:
+    return add_mistake_image(mistake_id, user_id, image_path)
 
 
 def delete_mistake_image(image_id: int, user_id: int) -> bool:
     conn = get_connection()
+    image_paths_to_delete: List[str] = []
     try:
         cur = conn.cursor()
         cur.execute("BEGIN")
@@ -985,7 +1054,10 @@ def delete_mistake_image(image_id: int, user_id: int) -> bool:
                 (next_row["image_path"] if next_row else None, mistake_id),
             )
 
+        image_paths_to_delete = _unreferenced_image_paths(cur, [image_path])
         conn.commit()
+        if image_paths_to_delete:
+            _delete_uploaded_image_files(image_paths_to_delete)
         return True
     except Exception:
         conn.rollback()
@@ -996,6 +1068,7 @@ def delete_mistake_image(image_id: int, user_id: int) -> bool:
 
 def delete_mistake(mistake_id: int, user_id: int) -> bool:
     conn = get_connection()
+    image_paths_to_delete: List[str] = []
     try:
         cur = conn.cursor()
         cur.execute("BEGIN")
@@ -1014,10 +1087,32 @@ def delete_mistake(mistake_id: int, user_id: int) -> bool:
             conn.rollback()
             return False
 
+        cur.execute(
+            """
+            SELECT image_path
+            FROM mistake
+            WHERE id = ?
+              AND image_path IS NOT NULL
+              AND image_path != ''
+            UNION
+            SELECT image_path
+            FROM mistake_image
+            WHERE mistake_id = ?
+            """,
+            (mistake_id, mistake_id),
+        )
+        affected_image_paths = [row["image_path"] for row in cur.fetchall()]
+
         cur.execute("DELETE FROM review_history WHERE mistake_id = ?", (mistake_id,))
+        cur.execute("DELETE FROM mistake_image WHERE mistake_id = ?", (mistake_id,))
         cur.execute("DELETE FROM mistake WHERE id = ?", (mistake_id,))
+        deleted = cur.rowcount > 0
+        if deleted:
+            image_paths_to_delete = _unreferenced_image_paths(cur, affected_image_paths)
         conn.commit()
-        return cur.rowcount > 0
+        if image_paths_to_delete:
+            _delete_uploaded_image_files(image_paths_to_delete)
+        return deleted
     except Exception:
         conn.rollback()
         raise

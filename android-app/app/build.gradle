@@ -6,12 +6,17 @@ android {
     namespace "com.example.mistakewebview"
     compileSdk 35
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "com.example.mistakewebview"
         minSdk 23
         targetSdk 35
         versionCode 2
         versionName "1.1.0-debug.20260530"
+        buildConfigField "String", "API_BASE_URL", "\"https://ml-project-v54g.onrender.com\""
     }
 
     compileOptions {
